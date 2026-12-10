@@ -6,6 +6,7 @@ import com.inboxbrain.app.core.Folding
 import com.inboxbrain.app.data.db.Conversation
 import com.inboxbrain.app.data.db.InboxDb
 import com.inboxbrain.app.data.db.Message
+import com.inboxbrain.app.data.db.SelfName
 
 class Repo(private val db: InboxDb) {
     private val dao get() = db.inboxDao()
@@ -40,8 +41,16 @@ class Repo(private val db: InboxDb) {
             )
             // chi dem unread khi thuc su insert moi (khong phai dedupe hit)
             if (inserted != -1L && !e.isOutgoing) dao.bumpUnread(convId)
+            // tin cua chinh user -> ghi ung vien ten hien thi de man Cai dat xac nhan
+            if (e.isOutgoing && !e.sender.isNullOrBlank()) {
+                val exist = dao.findSelf(e.pkg, e.sender!!)
+                if (exist == null) dao.insertSelf(SelfName(pkg = e.pkg, name = e.sender!!, count = 1))
+                else dao.bumpSelf(exist.id)
+            }
         }
     }
+
+    suspend fun selfCandidates() = dao.selfCandidates()
 
     fun observeConversations() = dao.observeConversations()
 

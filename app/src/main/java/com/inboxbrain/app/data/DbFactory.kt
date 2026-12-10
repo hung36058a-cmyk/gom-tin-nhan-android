@@ -23,6 +23,7 @@ object DbFactory {
         val pass = passphrase(ctx)
         return Room.databaseBuilder(ctx, InboxDb::class.java, "inboxbrain.db")
             .openHelperFactory(SupportOpenHelperFactory(pass))
+            .fallbackToDestructiveMigration() // pre-release: doi schema thi tao lai DB
             .build()
     }
 

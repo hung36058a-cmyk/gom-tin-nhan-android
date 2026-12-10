@@ -49,3 +49,16 @@ data class Message(
 data class MessageFts(
     val body_search: String,
 )
+
+// Ung vien "ten cua ban" tren moi app: collector ghi lai sender cua tin outgoing,
+// man Cai dat hien danh sach de user xac nhan.
+@Entity(
+    tableName = "self_names",
+    indices = [Index(value = ["pkg", "name"], unique = true)]
+)
+data class SelfName(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val pkg: String,
+    val name: String,
+    val count: Int = 1,
+)

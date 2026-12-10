@@ -47,4 +47,16 @@ interface InboxDao {
             "WHERE f.body_search MATCH :q ORDER BY m.ts DESC LIMIT 100"
     )
     suspend fun search(q: String): List<Message>
+
+    @Query("SELECT * FROM self_names ORDER BY count DESC LIMIT 30")
+    suspend fun selfCandidates(): List<SelfName>
+
+    @Query("SELECT * FROM self_names WHERE pkg = :pkg AND name = :name LIMIT 1")
+    suspend fun findSelf(pkg: String, name: String): SelfName?
+
+    @Insert
+    suspend fun insertSelf(s: SelfName): Long
+
+    @Query("UPDATE self_names SET count = count + 1 WHERE id = :id")
+    suspend fun bumpSelf(id: Long)
 }
