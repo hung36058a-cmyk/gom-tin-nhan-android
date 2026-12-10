@@ -2,6 +2,7 @@ package com.inboxbrain.app.core
 
 import android.content.Context
 import com.inboxbrain.app.data.Repo
+import com.inboxbrain.app.data.DbFactory
 import com.inboxbrain.app.data.db.InboxDb
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers

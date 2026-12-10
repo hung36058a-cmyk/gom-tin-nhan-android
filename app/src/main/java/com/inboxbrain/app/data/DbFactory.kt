@@ -7,7 +7,7 @@ import android.util.Base64
 import androidx.room.Room
 import com.inboxbrain.app.data.db.InboxDb
 import net.sqlcipher.database.SQLiteDatabase
-import net.sqlcipher.database.SupportOpenHelperFactory
+import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 import java.security.KeyStore
 import java.security.SecureRandom
 import javax.crypto.Cipher
@@ -20,7 +20,7 @@ object DbFactory {
     private const val KS_ALIAS = "inboxbrain_db_key"
 
     fun open(ctx: Context): InboxDb {
-        SQLiteDatabase.loadLibs(ctx)
+        System.loadLibrary("sqlcipher")
         val pass = passphrase(ctx)
         return Room.databaseBuilder(ctx, InboxDb::class.java, "inboxbrain.db")
             .openHelperFactory(SupportOpenHelperFactory(pass))
