@@ -20,6 +20,15 @@ jobs:
         with:
           gradle-version: '8.5'
 
+      - name: Restore fixed debug keystore
+        if: ${{ secrets.DEBUG_KEYSTORE_B64 != '' }}
+        env:
+          DEBUG_KEYSTORE_B64: ${{ secrets.DEBUG_KEYSTORE_B64 }}
+        run: |
+          mkdir -p ~/.android
+          echo "$DEBUG_KEYSTORE_B64" | base64 -d > ~/.android/debug.keystore
+          keytool -list -keystore ~/.android/debug.keystore -storepass android
+
       - name: Run unit tests
         run: gradle testDebugUnitTest --no-daemon
 

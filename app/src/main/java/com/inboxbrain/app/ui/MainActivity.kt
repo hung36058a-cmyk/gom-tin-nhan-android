@@ -20,9 +20,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import com.inboxbrain.app.core.Graph
+import com.inboxbrain.app.data.db.DraftReply
+import com.inboxbrain.app.data.db.ShopOffer
 import com.inboxbrain.app.data.db.TaskItem
 
 class MainActivity : ComponentActivity() {
@@ -47,15 +50,37 @@ fun Root() {
     } else {
         remember { mutableStateOf(emptyList<TaskItem>()) }
     }
+    val pendingDrafts by if (dbState == Graph.DbState.Ready) {
+        Graph.repo.observePendingDrafts().collectAsState(initial = emptyList<DraftReply>())
+    } else {
+        remember { mutableStateOf(emptyList<DraftReply>()) }
+    }
+    val shopOffers by if (dbState == Graph.DbState.Ready) {
+        Graph.repo.observeShopOffers().collectAsState(initial = emptyList<ShopOffer>())
+    } else {
+        remember { mutableStateOf(emptyList<ShopOffer>()) }
+    }
 
     val convId = openedConvId
     if (convId != null) {
-        ThreadScreen(convId = convId, onBack = { openedConvId = null })
+        ThreadScreen(
+            convId = convId,
+            onBack = { openedConvId = null },
+            onOpenDrafts = {
+                openedConvId = null
+                tab = 3
+            },
+        )
         return
     }
 
-    val taskLabel = if (openTasks.isNotEmpty()) "Việc (${openTasks.size})" else "Việc cần làm"
-    val tabs = listOf("Hộp thư", taskLabel, "Cài đặt")
+    val tabs = listOf(
+        "Hộp thư",
+        if (openTasks.isNotEmpty()) "Việc (${openTasks.size})" else "Việc",
+        if (shopOffers.isNotEmpty()) "Giá (${shopOffers.size})" else "Giá",
+        if (pendingDrafts.isNotEmpty()) "Nháp (${pendingDrafts.size})" else "Nháp",
+        "Cài đặt",
+    )
 
     Scaffold(
         bottomBar = {
@@ -65,7 +90,7 @@ fun Root() {
                         selected = tab == i,
                         onClick = { tab = i },
                         icon = {},
-                        label = { Text(t) },
+                        label = { Text(t, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     )
                 }
             }
@@ -77,10 +102,10 @@ fun Root() {
                     onOpenConv = { openedConvId = it },
                     onOpenTasks = { tab = 1 },
                 )
-                1 -> TasksScreen(
-                    onOpenConv = { openedConvId = it },
-                )
-                2 -> SettingsScreen(
+                1 -> TasksScreen(onOpenConv = { openedConvId = it })
+                2 -> ShopPriceScreen(onOpenConv = { openedConvId = it })
+                3 -> DraftsScreen(onOpenConv = { openedConvId = it })
+                4 -> SettingsScreen(
                     granted = granted,
                     onCheck = {
                         granted = NotificationManagerCompat.getEnabledListenerPackages(ctx)

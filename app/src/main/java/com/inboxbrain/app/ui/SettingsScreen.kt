@@ -2,6 +2,7 @@ package com.inboxbrain.app.ui
 
 import android.Manifest
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -22,6 +23,7 @@ import com.inboxbrain.app.core.Graph
 import com.inboxbrain.app.core.Prefs
 import com.inboxbrain.app.data.db.SeenApp
 import com.inboxbrain.app.data.db.SelfName
+import com.inboxbrain.app.llm.ModelStore
 import com.inboxbrain.app.work.DigestNotifier
 import com.inboxbrain.app.work.DigestScheduler
 import kotlinx.coroutines.launch
@@ -52,15 +54,20 @@ fun SettingsScreen(granted: Boolean, onCheck: () -> Unit) {
         }
     }
 
-    // Hoist trang thai Prefs de UI phan hoi tuc thi khi bam Switch / Chon
     var replyStyle by remember { mutableIntStateOf(Prefs.replyStyle(ctx)) }
     var zhBeta by remember { mutableStateOf(Prefs.zhBeta(ctx)) }
     var digestOn by remember { mutableStateOf(Prefs.digestEnabled(ctx)) }
     var hasPostNoti by remember { mutableStateOf(DigestNotifier.hasPostPermission(ctx)) }
     var digestStatus by remember { mutableStateOf<String?>(null) }
     var purgeStatus by remember { mutableStateOf<String?>(null) }
+    var demoStatus by remember { mutableStateOf<String?>(null) }
     var chosenSelfVersion by remember { mutableIntStateOf(0) }
     var appToggleVersion by remember { mutableIntStateOf(0) }
+
+    // Trang thai AI Gemma-3-1B (P3)
+    var modelSizeMb by remember { mutableLongStateOf(ModelStore.activeModelSizeMb(ctx)) }
+    var modelStatus by remember { mutableStateOf<String?>(null) }
+    var importingModel by remember { mutableStateOf(false) }
 
     val notiPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -69,7 +76,27 @@ fun SettingsScreen(granted: Boolean, onCheck: () -> Unit) {
         digestStatus = if (hasPostNoti) "Đã cấp quyền gửi thông báo tóm tắt!" else "Bạn chưa cấp quyền thông báo."
     }
 
-    // Gop app mac dinh da cai tren may + cac app tung ban thong bao (seenApps)
+    val modelPickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            importingModel = true
+            modelStatus = "Đang chép file model Gemma vào bộ nhớ app..."
+            scope.launch {
+                val res = ModelStore.importFromUri(ctx, uri) { mb ->
+                    modelStatus = "Đang chép model... ${mb} MB"
+                }
+                importingModel = false
+                if (res.isSuccess) {
+                    modelSizeMb = ModelStore.activeModelSizeMb(ctx)
+                    modelStatus = "Đã nạp Gemma-3-1B (${modelSizeMb} MB)! Giờ bấm \"✨ Soạn nháp\" hoặc \"✨ Tóm tắt\" trong hội thoại là chạy AI thật trên máy."
+                } else {
+                    modelStatus = "Không nạp được file: ${res.exceptionOrNull()?.message}"
+                }
+            }
+        }
+    }
+
     val appItems = remember(seenApps) {
         val seenMap = seenApps.associateBy { it.pkg }
         val pm = ctx.packageManager
@@ -124,6 +151,103 @@ fun SettingsScreen(granted: Boolean, onCheck: () -> Unit) {
             }
         }
 
+        // 0) P3: AI Gemma-3-1B on-device (chay process :llm rieng)
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        "AI trên máy — Gemma-3-1B (process :llm riêng)",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    val stateText = if (modelSizeMb > 0L) {
+                        "✓ Đã sẵn sàng (${modelSizeMb} MB) · Chạy 100% offline trên máy, không gửi dữ liệu lên mạng."
+                    } else {
+                        "Chưa nạp file model (~530MB). Hiện app vẫn dùng chế độ Nháp nhanh để bạn thử tab Nháp ngay. Muốn bật AI Gemma-3-1B thật: tải file gemma3-1b-it-int4.task rồi bấm \"Chọn file .task\" bên dưới."
+                    }
+                    Text(stateText, style = MaterialTheme.typography.bodySmall)
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Button(
+                            enabled = !importingModel,
+                            onClick = { modelPickerLauncher.launch(arrayOf("*/*")) },
+                        ) { Text(if (importingModel) "Đang chép..." else "Chọn file .task") }
+
+                        OutlinedButton(onClick = {
+                            try {
+                                ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(ModelStore.HF_MODEL_URL)))
+                            } catch (_: Exception) {}
+                        }) { Text("Tải Gemma-3-1B") }
+                    }
+
+                    if (modelSizeMb > 0L) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            TextButton(onClick = {
+                                scope.launch {
+                                    Graph.llm.unload()
+                                    modelStatus = "Đã giải phóng RAM của tiến trình AI (:llm)."
+                                }
+                            }) { Text("Giải phóng RAM AI") }
+
+                            TextButton(onClick = {
+                                scope.launch {
+                                    Graph.llm.unload()
+                                    ModelStore.deleteModel(ctx)
+                                    modelSizeMb = 0L
+                                    modelStatus = "Đã xóa file model khỏi máy."
+                                }
+                            }) { Text("Xóa model") }
+                        }
+                    }
+
+                    if (modelStatus != null) {
+                        Text(
+                            modelStatus!!,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Nut test nhanh (sieu tien khi chay tren gia lap laptop!)
+        item {
+            Card {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Test nhanh (tiện cho giả lập trên laptop)", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "Tạo sẵn 6 tin mẫu (Zalo lịch họp, Messenger chuyển khoản, đơn hàng & 3 shop Telegram báo giá ChatGPT/Claude/Cursor) để thử hết mọi tab ngay.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilledTonalButton(
+                            enabled = dbState == Graph.DbState.Ready,
+                            onClick = {
+                                scope.launch {
+                                    Graph.repo.seedDemoData()
+                                    demoStatus = "Đã tạo 6 tin mẫu! Qua tab Hộp thư, Việc và Giá xem thử nhé."
+                                }
+                            },
+                        ) { Text("Tạo dữ liệu mẫu") }
+
+                        OutlinedButton(
+                            enabled = dbState == Graph.DbState.Ready,
+                            onClick = {
+                                scope.launch {
+                                    Graph.repo.clearDemoData()
+                                    demoStatus = "Đã xóa sạch dữ liệu mẫu."
+                                }
+                            },
+                        ) { Text("Xóa dữ liệu mẫu") }
+                    }
+                    if (demoStatus != null) {
+                        Text(demoStatus!!, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            }
+        }
+
         // 1) Tom tat sang 7:30
         item {
             Card {
@@ -156,22 +280,20 @@ fun SettingsScreen(granted: Boolean, onCheck: () -> Unit) {
                         }) { Text("Cấp quyền gửi thông báo tóm tắt") }
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilledTonalButton(onClick = {
-                            if (!hasPostNoti && Build.VERSION.SDK_INT >= 33) {
-                                notiPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            } else {
-                                scope.launch {
-                                    val sent = DigestNotifier.postDigest(ctx, forceWhenEmpty = true)
-                                    digestStatus = if (sent) {
-                                        "Đã gửi thử thông báo tóm tắt — bạn kéo thanh thông báo xuống xem nhé!"
-                                    } else {
-                                        "Chưa gửi được (kiểm tra quyền thông báo của app)."
-                                    }
+                    FilledTonalButton(onClick = {
+                        if (!hasPostNoti && Build.VERSION.SDK_INT >= 33) {
+                            notiPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        } else {
+                            scope.launch {
+                                val sent = DigestNotifier.postDigest(ctx, forceWhenEmpty = true)
+                                digestStatus = if (sent) {
+                                    "Đã gửi thử thông báo tóm tắt — bạn kéo thanh thông báo xuống xem nhé!"
+                                } else {
+                                    "Chưa gửi được (kiểm tra quyền thông báo của app)."
                                 }
                             }
-                        }) { Text("Gửi thử tóm tắt ngay") }
-                    }
+                        }
+                    }) { Text("Gửi thử tóm tắt ngay") }
 
                     if (digestStatus != null) {
                         Text(
@@ -205,7 +327,6 @@ fun SettingsScreen(granted: Boolean, onCheck: () -> Unit) {
             }
         } else {
             items(appItems, key = { it.pkg }) { item ->
-                // doc appToggleVersion de force recompose khi user bam Switch
                 val enabled = remember(item.pkg, appToggleVersion) { Prefs.isAppEnabled(ctx, item.pkg) }
                 Card {
                     Row(
@@ -269,7 +390,7 @@ fun SettingsScreen(granted: Boolean, onCheck: () -> Unit) {
             }
         }
 
-        // 3) Ten cua ban theo app (tu P1)
+        // 3) Ten cua ban theo app
         item { Text("Tên của bạn theo app", style = MaterialTheme.typography.titleMedium) }
         if (byPkg.isEmpty()) {
             item {
@@ -306,8 +427,8 @@ fun SettingsScreen(granted: Boolean, onCheck: () -> Unit) {
             }
         }
 
-        // 4) Giong tra loi & Tieng Trung & Khung gio (tu P1)
-        item { Text("Giọng trả lời (dùng cho AI soạn nháp ở P3)", style = MaterialTheme.typography.titleMedium) }
+        // 4) Giong tra loi & Tieng Trung & Khung gio
+        item { Text("Giọng trả lời cho AI soạn nháp", style = MaterialTheme.typography.titleMedium) }
         item {
             listOf("Mình / bạn (thân mật)", "Anh / chị (xã giao)", "Tiếng Anh").forEachIndexed { i, label ->
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -329,7 +450,7 @@ fun SettingsScreen(granted: Boolean, onCheck: () -> Unit) {
                     Column(Modifier.weight(1f)) {
                         Text("Tiếng Trung (beta)", style = MaterialTheme.typography.titleSmall)
                         Text(
-                            "Tắt trước. Bật khi bạn cần AI xử lý tin tiếng Trung (P3).",
+                            "Bật để AI Gemma-3-1B hỗ trợ trả lời tin nhắn tiếng Trung.",
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }

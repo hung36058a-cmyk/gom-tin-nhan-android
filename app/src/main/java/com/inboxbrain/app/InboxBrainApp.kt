@@ -28,8 +28,8 @@ class InboxBrainApp : Application() {
         }
 
         Graph.init(this)
-        // Process :crash chi dung de xem loi, khong can mo DB
-        if (Application.getProcessName() != "$packageName:crash") {
+        // Chi process chinh moi mo DB va dat lich digest (process :crash va :llm giu nhe RAM)
+        if (Application.getProcessName() == packageName) {
             DigestNotifier.ensureChannel(this)
             DigestScheduler.scheduleNext(this)
             Graph.scope.launch { Graph.warmUp() }

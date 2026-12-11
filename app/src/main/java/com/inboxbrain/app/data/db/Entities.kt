@@ -18,6 +18,9 @@ data class Conversation(
     val title: String,
     val last_ts: Long,
     val unread_count: Int = 0,
+    // P2.5: danh dau hoi thoai la shop/bot bao gia Telegram de tach khoi hop thu ca nhan
+    val is_shop: Boolean = false,
+    val shop_username: String = "",
 )
 
 @Entity(
@@ -95,4 +98,53 @@ data class SeenApp(
     val label: String,
     val last_ts: Long,
     val noti_count: Int = 1,
+)
+
+// P2.5: bao gia san pham / acc / API / SaaS tu cac shop Telegram
+@Entity(
+    tableName = "shop_offers",
+    indices = [
+        Index(value = ["msg_id", "product_key", "price_vnd"], unique = true),
+        Index(value = ["product_key", "price_vnd"]),
+        Index(value = ["conv_id", "ts"]),
+    ]
+)
+data class ShopOffer(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val conv_id: Long,
+    val msg_id: Long,
+    val pkg: String,
+    val shop_name: String,
+    val shop_username: String,
+    val product_name: String,
+    val product_key: String,
+    val plan_duration: String,
+    val price_vnd: Long,
+    val price_display: String,
+    val stock_status: String,
+    val raw_line: String,
+    val ts: Long,
+)
+
+// P3: hang cho duyet nhap tra loi (AI Gemma-3-1B hoac Nhap nhanh — KHONG BAO GIO tu gui)
+@Entity(
+    tableName = "drafts",
+    indices = [
+        Index(value = ["status", "ts"]),
+        Index(value = ["conv_id", "status"]),
+    ]
+)
+data class DraftReply(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val conv_id: Long,
+    val pkg: String,
+    val conv_title: String,
+    val thread_key: String,
+    val context_preview: String,
+    val draft_text: String,
+    val engine_label: String,
+    val tone_label: String,
+    // 0 = PENDING, 1 = APPROVED/SENT, 2 = DISCARDED
+    val status: Int = 0,
+    val ts: Long,
 )

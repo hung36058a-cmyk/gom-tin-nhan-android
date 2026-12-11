@@ -10,14 +10,20 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.inboxbrain.app.collector.NotificationActionCache
 import com.inboxbrain.app.core.Graph
+import com.inboxbrain.app.core.Prefs
 import com.inboxbrain.app.data.db.Conversation
+import com.inboxbrain.app.data.db.DraftReply
 import com.inboxbrain.app.data.db.Message
 import com.inboxbrain.app.data.db.TaskItem
+import com.inboxbrain.app.domain.ShopPriceParser
 import com.inboxbrain.app.domain.TaskType
+import com.inboxbrain.app.llm.PromptBuilder
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -25,14 +31,21 @@ import kotlinx.coroutines.launch
 fun ThreadScreen(
     convId: Long,
     onBack: () -> Unit,
+    onOpenDrafts: () -> Unit,
 ) {
     BackHandler(onBack = onBack)
 
+    val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var conv by remember(convId) { mutableStateOf<Conversation?>(null) }
     val messages by Graph.repo.observeMessages(convId).collectAsState(initial = emptyList<Message>())
     val openTasks by Graph.repo.observeConvOpenTasks(convId).collectAsState(initial = emptyList<TaskItem>())
     val listState = rememberLazyListState()
+
+    var busyAi by remember { mutableStateOf(false) }
+    var aiSummary by remember { mutableStateOf<String?>(null) }
+    var aiStatusNote by remember { mutableStateOf<String?>(null) }
+    var createdDraft by remember { mutableStateOf(false) }
 
     LaunchedEffect(convId) {
         conv = Graph.repo.getConversation(convId)
@@ -61,8 +74,12 @@ fun ThreadScreen(
                             style = MaterialTheme.typography.titleMedium,
                         )
                         conv?.let {
+                            val sub = buildString {
+                                append(Graph.appName(it.app_pkg))
+                                if (it.is_shop) append(" · Shop báo giá")
+                            }
                             Text(
-                                Graph.appName(it.app_pkg),
+                                sub,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -70,16 +87,131 @@ fun ThreadScreen(
                     }
                 },
                 actions = {
-                    if (openTasks.any { it.type == TaskType.REPLY }) {
+                    conv?.let { c ->
                         TextButton(onClick = {
-                            scope.launch { Graph.repo.resolveReplyTasksInConv(convId) }
-                        }) { Text("Đã trả lời") }
+                            NotificationActionCache.openConversation(
+                                ctx = ctx,
+                                pkg = c.app_pkg,
+                                threadKey = c.thread_key,
+                                shopUsername = c.shop_username,
+                                fallbackCopyText = c.title,
+                            )
+                        }) { Text("Mở app →") }
                     }
                 },
             )
         }
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize().padding(horizontal = 12.dp)) {
+            // Thanh tac vu AI & Shop ngay duoi tieu de
+            Row(
+                Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                FilledTonalButton(
+                    enabled = !busyAi && messages.isNotEmpty(),
+                    onClick = {
+                        val c = conv ?: return@FilledTonalButton
+                        busyAi = true
+                        aiStatusNote = "Đang soạn nháp trả lời..."
+                        createdDraft = false
+                        scope.launch {
+                            val style = Prefs.replyStyle(ctx)
+                            val zh = Prefs.zhBeta(ctx)
+                            val res = Graph.llm.draftReply(c.title, messages, style, zh)
+                            val lastIn = messages.lastOrNull { !it.is_outgoing } ?: messages.last()
+                            Graph.repo.saveDraft(
+                                DraftReply(
+                                    conv_id = c.id,
+                                    pkg = c.app_pkg,
+                                    conv_title = c.title,
+                                    thread_key = c.thread_key,
+                                    context_preview = lastIn.body.take(140),
+                                    draft_text = res.text,
+                                    engine_label = res.engineLabel,
+                                    tone_label = PromptBuilder.toneLabel(style),
+                                    ts = System.currentTimeMillis(),
+                                )
+                            )
+                            busyAi = false
+                            createdDraft = true
+                            aiStatusNote = buildString {
+                                append("Đã tạo nháp (${res.engineLabel}) vào tab Nháp để bạn duyệt.")
+                                if (!res.error.isNullOrBlank()) append("\nLưu ý Gemma: ${res.error}")
+                            }
+                        }
+                    },
+                ) { Text(if (busyAi) "Đang chạy..." else "✨ Soạn nháp") }
+
+                OutlinedButton(
+                    enabled = !busyAi && messages.isNotEmpty(),
+                    onClick = {
+                        val c = conv ?: return@OutlinedButton
+                        busyAi = true
+                        aiStatusNote = "Đang tóm tắt hội thoại..."
+                        scope.launch {
+                            val res = Graph.llm.summarizeConversation(c.title, messages)
+                            busyAi = false
+                            aiSummary = "${res.engineLabel}:\n${res.text}"
+                            aiStatusNote = res.error?.let { "Lưu ý Gemma: $it" }
+                        }
+                    },
+                ) { Text("✨ Tóm tắt") }
+
+                conv?.let { c ->
+                    if (ShopPriceParser.isTelegram(c.app_pkg)) {
+                        OutlinedButton(onClick = {
+                            val next = !c.is_shop
+                            scope.launch {
+                                Graph.repo.setConversationShop(c.id, next)
+                                conv = Graph.repo.getConversation(c.id)
+                                aiStatusNote = if (next) {
+                                    "Đã chuyển hội thoại này thành Shop báo giá (tab Giá)."
+                                } else {
+                                    "Đã đưa hội thoại này về Hộp thư cá nhân."
+                                }
+                            }
+                        }) { Text(if (c.is_shop) "Bỏ Shop" else "🏷 Shop giá") }
+                    }
+                }
+            }
+
+            if (aiStatusNote != null) {
+                Row(
+                    Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        aiStatusNote!!,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (createdDraft) {
+                        TextButton(onClick = onOpenDrafts) { Text("Mở Nháp →") }
+                    }
+                }
+            }
+
+            if (aiSummary != null) {
+                Card(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+                ) {
+                    Column(Modifier.padding(10.dp)) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("Tóm tắt hội thoại", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            TextButton(onClick = { aiSummary = null }) { Text("Đóng") }
+                        }
+                        Text(aiSummary!!, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+
             if (openTasks.isNotEmpty()) {
                 Card(
                     modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),

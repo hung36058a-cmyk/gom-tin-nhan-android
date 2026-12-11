@@ -4,6 +4,7 @@ import android.content.Context
 import com.inboxbrain.app.data.DbFactory
 import com.inboxbrain.app.data.Repo
 import com.inboxbrain.app.data.db.InboxDb
+import com.inboxbrain.app.llm.LlmClient
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -36,6 +37,7 @@ object Graph {
     private val _db by lazy { DbFactory.open(app) }
     val db: InboxDb get() = _db
     val repo: Repo by lazy { Repo(db) }
+    val llm: LlmClient by lazy { LlmClient(app) }
 
     private val appNameCache = ConcurrentHashMap<String, String>()
 

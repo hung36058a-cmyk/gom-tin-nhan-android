@@ -14,10 +14,10 @@ Mỗi lần push code lên `main`, GitHub tự build lại APK.
 
 ## Trạng thái
 
-- **P1 (xong)**: NotificationListenerService + Room/SQLCipher + FTS4 search không dấu + UI 3 tab + tự dò tên hiển thị
-- **P2 (xong — v0.2.0)**: lọc app rác mặc định + chọn app trong Cài đặt, gom thread chuẩn + màn xem chi tiết hội thoại, bóc 5 nhóm việc bằng regex, tóm tắt sáng 7:30 theo luật (thẻ trong app + thông báo)
-- **P3 (tiếp theo)**: LLM on-device (Gemma-3-1B qua MediaPipe) — digest / bóc việc / draft reply, hàng chờ duyệt; tiếng Trung ở mức beta, bật trong Cài đặt
-- **P4**: suppress notification (DND theo lịch + per-app silent), tuning pin One UI
+- **P1 (xong)**: NotificationListenerService + Room/SQLCipher + FTS4 search không dấu + UI + tự dò tên hiển thị
+- **P2 + P2.5 (xong)**: lọc app rác mặc định + chọn app trong Cài đặt, gom thread chuẩn + màn xem chi tiết hội thoại, bóc 5 nhóm việc regex, tóm tắt sáng 7:30, gom & so sánh giá shop Telegram (acc/API/SaaS) kèm nút mở thẳng shop
+- **P3 (xong — v0.3.0)**: LLM on-device (Gemma-3-1B qua MediaPipe `tasks-genai`) chạy ở process `:llm` riêng + chế độ Nháp nhanh dự phòng + tab **Nháp** (hàng chờ duyệt trước khi gửi, không auto-send) + cố định debug keystore để cài đè mãi mãi
+- **P4 (tiếp theo)**: suppress notification (DND theo lịch 22:00–7:00 + per-app silent), tuning pin One UI
 
 ## Kiến trúc
 

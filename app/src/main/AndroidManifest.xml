@@ -53,6 +53,11 @@
             android:process=":crash" />
 
         <service
+            android:name=".llm.LlmProcessService"
+            android:exported="false"
+            android:process=":llm" />
+
+        <service
             android:name=".collector.NotiCollectorService"
             android:exported="false"
             android:label="InboxBrain"

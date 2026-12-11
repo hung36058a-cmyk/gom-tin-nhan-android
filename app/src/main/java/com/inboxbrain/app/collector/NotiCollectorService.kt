@@ -49,6 +49,13 @@ class NotiCollectorService : NotificationListenerService() {
         }
         if (items.isEmpty()) return
 
+        // Luu tam contentIntent + RemoteInput (chi dung khi user bam nut, khong tu gui)
+        items.firstOrNull()?.let { first ->
+            val normTitle = ThreadNormalizer.normalizeTitle(first.title, first.pkg)
+            val tk = ThreadNormalizer.threadKey(first.pkg, normTitle)
+            NotificationActionCache.put(tk, sbn.notification, postTime)
+        }
+
         Graph.scope.launch {
             Graph.repo.recordSeenApp(pkg, appLabel, postTime)
             for (e in items) {

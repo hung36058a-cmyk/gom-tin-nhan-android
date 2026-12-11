@@ -11,8 +11,10 @@ import androidx.room.RoomDatabase
         SelfName::class,
         TaskItem::class,
         SeenApp::class,
+        ShopOffer::class,
+        DraftReply::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class InboxDb : RoomDatabase() {

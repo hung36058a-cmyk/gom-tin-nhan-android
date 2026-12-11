@@ -49,4 +49,8 @@ object Prefs {
 
     fun lastDigestTs(ctx: Context): Long = sp(ctx).getLong("last_digest_ts", 0L)
     fun setLastDigestTs(ctx: Context, ts: Long) { sp(ctx).edit().putLong("last_digest_ts", ts).apply() }
+
+    // P3: duong dan file model Gemma-3-1B (.task) tren may
+    fun modelPath(ctx: Context): String = sp(ctx).getString("llm_model_path", "").orEmpty()
+    fun setModelPath(ctx: Context, path: String) { sp(ctx).edit().putString("llm_model_path", path).apply() }
 }
