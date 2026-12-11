@@ -1,5 +1,7 @@
 package com.inboxbrain.app.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
@@ -8,12 +10,17 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
 import com.inboxbrain.app.core.Graph
 import com.inboxbrain.app.core.Prefs
@@ -59,6 +66,41 @@ fun Root() {
 
 @Composable
 fun Inbox() {
+    val dbState by Graph.dbState.collectAsState()
+    when (val s = dbState) {
+        is Graph.DbState.Loading -> Box(
+            Modifier.fillMaxWidth().padding(32.dp),
+            contentAlignment = Alignment.Center,
+        ) { CircularProgressIndicator() }
+
+        is Graph.DbState.Failed -> Column {
+            Text("Không mở được kho dữ liệu", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "Bấm \"Chép lỗi\" rồi gửi lại cho tôi qua chat để tôi sửa chính xác chỗ gãy.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Spacer(Modifier.height(8.dp))
+            Button(onClick = {
+                val cm = LocalContext.current.getSystemService("clipboard") as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("gomtinnhan_error", s.trace))
+            }) { Text("Chép lỗi") }
+            Spacer(Modifier.height(8.dp))
+            SelectionContainer {
+                Text(
+                    s.trace,
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier.height(240.dp).verticalScroll(rememberScrollState()),
+                )
+            }
+        }
+
+        Graph.DbState.Ready -> InboxReady()
+    }
+}
+
+@Composable
+fun InboxReady() {
     var q by remember { mutableStateOf("") }
     val convs by Graph.repo.observeConversations().collectAsState(initial = emptyList<ConvRow>())
     var results by remember { mutableStateOf<List<Message>>(emptyList()) }
@@ -99,7 +141,6 @@ fun SettingsTab(granted: Boolean, onCheck: () -> Unit) {
     val ctx = LocalContext.current
     var candidates by remember { mutableStateOf<List<SelfName>>(emptyList()) }
     LaunchedEffect(Unit) { candidates = Graph.repo.selfCandidates() }
-    // nhom ung vien theo app
     val byPkg = candidates.groupBy { it.pkg }
     var replyStyle by remember { mutableIntStateOf(Prefs.replyStyle(ctx)) }
     var zhBeta by remember { mutableStateOf(Prefs.zhBeta(ctx)) }

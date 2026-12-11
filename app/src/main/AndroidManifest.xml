@@ -21,6 +21,11 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".ui.CrashActivity"
+            android:exported="false"
+            android:process=":crash" />
+
         <service
             android:name=".collector.NotiCollectorService"
             android:exported="false"
