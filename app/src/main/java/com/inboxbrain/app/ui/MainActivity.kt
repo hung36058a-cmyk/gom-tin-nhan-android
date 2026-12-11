@@ -66,6 +66,7 @@ fun Root() {
 
 @Composable
 fun Inbox() {
+    val ctx = LocalContext.current
     val dbState by Graph.dbState.collectAsState()
     when (val s = dbState) {
         is Graph.DbState.Loading -> Box(
@@ -81,7 +82,7 @@ fun Inbox() {
             )
             Spacer(Modifier.height(8.dp))
             Button(onClick = {
-                val cm = LocalContext.current.getSystemService("clipboard") as ClipboardManager
+                val cm = ctx.getSystemService("clipboard") as ClipboardManager
                 cm.setPrimaryClip(ClipData.newPlainText("gomtinnhan_error", s.trace))
             }) { Text("Chép lỗi") }
             Spacer(Modifier.height(8.dp))
