@@ -13,7 +13,7 @@ import androidx.room.PrimaryKey
 data class Conversation(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val app_pkg: String,
-    // hash(pkg + ten hoi thoai)
+    // hash(pkg + ten hoi thoai da chuan hoa)
     val thread_key: String,
     val title: String,
     val last_ts: Long,
@@ -61,4 +61,38 @@ data class SelfName(
     val pkg: String,
     val name: String,
     val count: Int = 1,
+)
+
+// P2: viec can lam boc ra tu tin nhan bang regex / luat (deadline, tien, dia chi, don hang, hoi can tra loi)
+@Entity(
+    tableName = "tasks",
+    indices = [
+        Index(value = ["msg_id", "type"], unique = true),
+        Index(value = ["conv_id", "status"]),
+        Index(value = ["status", "ts"]),
+    ]
+)
+data class TaskItem(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val conv_id: Long,
+    val msg_id: Long,
+    val pkg: String,
+    val conv_title: String,
+    val sender: String?,
+    // DEADLINE | MONEY | ADDRESS | ORDER | REPLY
+    val type: String,
+    val highlight: String,
+    val snippet: String,
+    val ts: Long,
+    // 0 = OPEN, 1 = DONE, 2 = DISMISSED
+    val status: Int = 0,
+)
+
+// P2: danh sach cac app tung ban thong bao tren may, de user bat/tat tu do trong Cai dat
+@Entity(tableName = "seen_apps")
+data class SeenApp(
+    @PrimaryKey val pkg: String,
+    val label: String,
+    val last_ts: Long,
+    val noti_count: Int = 1,
 )

@@ -32,4 +32,21 @@ object Prefs {
             .putString("digest_time", digestTime)
             .apply()
     }
+
+    // Loc app: neu user da tu bat/tat -> theo y user; nguoc lai theo danh sach mac dinh
+    fun isAppEnabled(ctx: Context, pkg: String): Boolean {
+        val key = "app_en_$pkg"
+        val p = sp(ctx)
+        return if (p.contains(key)) p.getBoolean(key, false) else AppFilter.isDefaultAllowed(pkg)
+    }
+
+    fun setAppEnabled(ctx: Context, pkg: String, enabled: Boolean) {
+        sp(ctx).edit().putBoolean("app_en_$pkg", enabled).apply()
+    }
+
+    fun digestEnabled(ctx: Context): Boolean = sp(ctx).getBoolean("digest_enabled", true)
+    fun setDigestEnabled(ctx: Context, v: Boolean) { sp(ctx).edit().putBoolean("digest_enabled", v).apply() }
+
+    fun lastDigestTs(ctx: Context): Long = sp(ctx).getLong("last_digest_ts", 0L)
+    fun setLastDigestTs(ctx: Context, ts: Long) { sp(ctx).edit().putLong("last_digest_ts", ts).apply() }
 }

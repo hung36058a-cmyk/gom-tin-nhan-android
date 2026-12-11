@@ -12,8 +12,8 @@ android {
         applicationId = "com.inboxbrain.app"
         minSdk = 30
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
     }
 
     buildTypes {
@@ -53,4 +53,6 @@ dependencies {
     implementation(libs.sqlcipher)
     implementation(libs.androidx.security.crypto)
     implementation(libs.androidx.work.runtime.ktx)
+
+    testImplementation("junit:junit:4.13.2")
 }

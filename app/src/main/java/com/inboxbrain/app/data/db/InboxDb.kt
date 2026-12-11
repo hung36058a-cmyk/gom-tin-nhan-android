@@ -4,8 +4,15 @@ import androidx.room.Database
 import androidx.room.RoomDatabase
 
 @Database(
-    entities = [Conversation::class, Message::class, MessageFts::class, SelfName::class],
-    version = 2,
+    entities = [
+        Conversation::class,
+        Message::class,
+        MessageFts::class,
+        SelfName::class,
+        TaskItem::class,
+        SeenApp::class,
+    ],
+    version = 3,
     exportSchema = false,
 )
 abstract class InboxDb : RoomDatabase() {

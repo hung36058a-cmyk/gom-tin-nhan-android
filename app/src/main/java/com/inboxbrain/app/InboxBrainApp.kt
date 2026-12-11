@@ -4,6 +4,8 @@ import android.app.Application
 import android.content.Intent
 import com.inboxbrain.app.core.Graph
 import com.inboxbrain.app.ui.CrashActivity
+import com.inboxbrain.app.work.DigestNotifier
+import com.inboxbrain.app.work.DigestScheduler
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -28,6 +30,8 @@ class InboxBrainApp : Application() {
         Graph.init(this)
         // Process :crash chi dung de xem loi, khong can mo DB
         if (Application.getProcessName() != "$packageName:crash") {
+            DigestNotifier.ensureChannel(this)
+            DigestScheduler.scheduleNext(this)
             Graph.scope.launch { Graph.warmUp() }
         }
     }

@@ -61,7 +61,7 @@ object Graph {
                 app.packageManager.getApplicationInfo(pkg, 0)
             ).toString()
         } catch (_: Exception) {
-            pkg
+            AppFilter.friendlyName(pkg) ?: pkg
         }
     }
 }

@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.Flow
 data class ConvRow(
     @Embedded val c: Conversation,
     val preview: String?,
+    val open_tasks: Int = 0,
 )
 
 @Dao
@@ -17,11 +18,14 @@ interface InboxDao {
     @Query("SELECT id FROM conversations WHERE app_pkg = :pkg AND thread_key = :tk LIMIT 1")
     suspend fun findConv(pkg: String, tk: String): Long?
 
+    @Query("SELECT * FROM conversations WHERE id = :id LIMIT 1")
+    suspend fun getConversation(id: Long): Conversation?
+
     @Insert
     suspend fun insertConversation(c: Conversation): Long
 
     @Query(
-        "UPDATE conversations SET last_ts = :ts, " +
+        "UPDATE conversations SET last_ts = CASE WHEN :ts > last_ts THEN :ts ELSE last_ts END, " +
             "title = CASE WHEN :title = '' THEN title ELSE :title END " +
             "WHERE id = :id"
     )
@@ -30,16 +34,32 @@ interface InboxDao {
     @Query("UPDATE conversations SET unread_count = unread_count + 1 WHERE id = :id")
     suspend fun bumpUnread(id: Long)
 
+    @Query("UPDATE conversations SET unread_count = 0 WHERE id = :id")
+    suspend fun markConvRead(id: Long)
+
+    @Query("UPDATE conversations SET unread_count = 0")
+    suspend fun markAllRead()
+
     // IGNORE: insert trung (onNotificationPosted ban lai / backfill) -> tra -1, khong tinh unread
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertMessage(m: Message): Long
 
     @Query(
-        "SELECT c.*, (SELECT body FROM messages m WHERE m.conv_id = c.id " +
-            "ORDER BY m.ts DESC LIMIT 1) AS preview " +
-            "FROM conversations c ORDER BY c.last_ts DESC LIMIT 200"
+        "SELECT c.*, " +
+            "(SELECT body FROM messages m WHERE m.conv_id = c.id ORDER BY m.ts DESC, m.id DESC LIMIT 1) AS preview, " +
+            "(SELECT COUNT(*) FROM tasks t WHERE t.conv_id = c.id AND t.status = 0) AS open_tasks " +
+            "FROM conversations c ORDER BY c.last_ts DESC LIMIT 250"
     )
     fun observeConversations(): Flow<List<ConvRow>>
+
+    @Query("SELECT * FROM conversations WHERE unread_count > 0 ORDER BY last_ts DESC LIMIT 100")
+    suspend fun unreadConversationsSnapshot(): List<Conversation>
+
+    @Query("SELECT * FROM messages WHERE conv_id = :convId ORDER BY ts ASC, id ASC LIMIT 500")
+    fun observeMessages(convId: Long): Flow<List<Message>>
+
+    @Query("SELECT * FROM messages ORDER BY ts DESC LIMIT :limit")
+    suspend fun recentMessages(limit: Int): List<Message>
 
     @Query(
         "SELECT m.* FROM messages m " +
@@ -48,6 +68,7 @@ interface InboxDao {
     )
     suspend fun search(q: String): List<Message>
 
+    // --- SelfName ---
     @Query("SELECT * FROM self_names ORDER BY count DESC LIMIT 30")
     suspend fun selfCandidates(): List<SelfName>
 
@@ -59,4 +80,61 @@ interface InboxDao {
 
     @Query("UPDATE self_names SET count = count + 1 WHERE id = :id")
     suspend fun bumpSelf(id: Long)
+
+    // --- Tasks (P2) ---
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertTask(t: TaskItem): Long
+
+    @Query("SELECT * FROM tasks WHERE status = 0 ORDER BY ts DESC LIMIT 300")
+    fun observeOpenTasks(): Flow<List<TaskItem>>
+
+    @Query("SELECT * FROM tasks WHERE status != 2 ORDER BY status ASC, ts DESC LIMIT 300")
+    fun observeVisibleTasks(): Flow<List<TaskItem>>
+
+    @Query("SELECT * FROM tasks WHERE conv_id = :convId AND status = 0 ORDER BY ts DESC")
+    fun observeConvOpenTasks(convId: Long): Flow<List<TaskItem>>
+
+    @Query("SELECT * FROM tasks WHERE status = 0 ORDER BY ts DESC LIMIT 100")
+    suspend fun openTasksSnapshot(): List<TaskItem>
+
+    @Query("SELECT * FROM tasks WHERE conv_id = :convId AND type = 'REPLY' AND status = 0 LIMIT 1")
+    suspend fun findOpenReplyTask(convId: Long): TaskItem?
+
+    @Query(
+        "UPDATE tasks SET msg_id = :msgId, sender = :sender, highlight = :highlight, " +
+            "snippet = :snippet, ts = :ts WHERE id = :id"
+    )
+    suspend fun updateTask(id: Long, msgId: Long, sender: String?, highlight: String, snippet: String, ts: Long)
+
+    @Query("UPDATE tasks SET status = :status WHERE id = :id")
+    suspend fun setTaskStatus(id: Long, status: Int)
+
+    @Query("UPDATE tasks SET status = 1 WHERE conv_id = :convId AND type = 'REPLY' AND status = 0")
+    suspend fun resolveReplyTasksInConv(convId: Long)
+
+    // --- SeenApps (P2) ---
+    @Query("SELECT * FROM seen_apps ORDER BY last_ts DESC LIMIT 200")
+    fun observeSeenApps(): Flow<List<SeenApp>>
+
+    @Query("SELECT * FROM seen_apps WHERE pkg = :pkg LIMIT 1")
+    suspend fun findSeenApp(pkg: String): SeenApp?
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertSeenApp(a: SeenApp): Long
+
+    @Query("UPDATE seen_apps SET label = :label, last_ts = :ts, noti_count = noti_count + 1 WHERE pkg = :pkg")
+    suspend fun touchSeenApp(pkg: String, label: String, ts: Long)
+
+    // --- Cleanup disabled apps ---
+    @Query("DELETE FROM tasks WHERE pkg IN (:pkgs)")
+    suspend fun deleteTasksByPackages(pkgs: List<String>)
+
+    @Query("DELETE FROM messages WHERE pkg IN (:pkgs)")
+    suspend fun deleteMessagesByPackages(pkgs: List<String>)
+
+    @Query("DELETE FROM conversations WHERE app_pkg IN (:pkgs)")
+    suspend fun deleteConversationsByPackages(pkgs: List<String>)
+
+    @Query("SELECT DISTINCT app_pkg FROM conversations")
+    suspend fun allStoredPackages(): List<String>
 }

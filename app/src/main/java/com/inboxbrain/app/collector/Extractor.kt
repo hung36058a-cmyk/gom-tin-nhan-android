@@ -3,6 +3,7 @@ package com.inboxbrain.app.collector
 import android.app.Notification
 import android.app.Person
 import android.service.notification.StatusBarNotification
+import com.inboxbrain.app.core.AppFilter
 
 data class Extracted(
     val pkg: String,
@@ -15,19 +16,22 @@ data class Extracted(
 )
 
 object Extractor {
-    private val collapsedRe = Regex("\\d+\\s*(tin nhắn|messages?)", RegexOption.IGNORE_CASE)
+    private val collapsedRe = Regex("^\\s*\\d+\\s*(tin nhắn|tin mới|messages?)\\b", RegexOption.IGNORE_CASE)
 
     @Suppress("DEPRECATION")
-    fun extract(selfPkg: String, sbn: StatusBarNotification): List<Extracted> {
+    fun extract(
+        selfPkg: String,
+        sbn: StatusBarNotification,
+        knownSelfName: String = "",
+    ): List<Extracted> {
         val pkg = sbn.packageName
-        if (pkg == selfPkg || pkg.startsWith("com.android.")) return emptyList()
+        if (AppFilter.isSystemNoise(selfPkg, pkg)) return emptyList()
         if (sbn.isOngoing) return emptyList()
         val n = sbn.notification
         if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return emptyList()
-        val ex = n.extras
+        val ex = n.extras ?: return emptyList()
 
-        // 1) MessagingStyle: doc tung Message tu EXTRA_MESSAGES (public API,
-        //    extractMessagingStyleFromNotification la @hide nen khong dung)
+        // 1) MessagingStyle: doc tung Message tu EXTRA_MESSAGES
         val msgs = ex.getParcelableArray(Notification.EXTRA_MESSAGES)
             ?.mapNotNull { it as? Notification.MessagingStyle.Message }
             .orEmpty()
@@ -35,38 +39,70 @@ object Extractor {
             val user = try {
                 ex.getParcelable<Person>(Notification.EXTRA_MESSAGING_PERSON)
             } catch (_: Exception) { null }
-            var convTitle = ex.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()
+            val rawConvTitle = ex.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()
                 ?: ex.getCharSequence(Notification.EXTRA_TITLE)?.toString()
-            if (convTitle.isNullOrBlank()) convTitle = msgs.first().senderPerson?.name?.toString()
-            return msgs.map { m ->
-                val sender = m.senderPerson?.name?.toString()
+                ?: msgs.first().senderPerson?.name?.toString()
+            val normTitle = ThreadNormalizer.normalizeTitle(rawConvTitle, pkg)
+            return msgs.mapNotNull { m ->
+                val text = m.text?.toString()?.trim().orEmpty()
+                if (text.isBlank()) return@mapNotNull null
+                val sender = m.senderPerson?.name?.toString()?.trim()
+                val byPerson = m.senderPerson == null || (user != null && m.senderPerson == user)
+                val byName = knownSelfName.isNotBlank() &&
+                    sender != null && sender.equals(knownSelfName, ignoreCase = true)
                 Extracted(
                     pkg = pkg,
-                    title = convTitle,
+                    title = normTitle,
                     sender = sender,
-                    body = m.text?.toString().orEmpty(),
+                    body = text,
                     ts = if (m.timestamp in 1..sbn.postTime) m.timestamp else sbn.postTime,
-                    isOutgoing = m.senderPerson == null || (user != null && m.senderPerson == user),
+                    isOutgoing = byPerson || byName,
                     collapsed = false,
                 )
             }
         }
 
-        // 2) InboxStyle nhieu dong (Gmail)
-        val title = ex.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+        // 2) InboxStyle nhieu dong (Gmail, mot so app mail/SMS)
+        val rawTitle = ex.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+        val normTitle = ThreadNormalizer.normalizeTitle(rawTitle, pkg)
         val lines = ex.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
         if (!lines.isNullOrEmpty()) {
-            return lines.filter { !it.isNullOrBlank() }.map {
-                Extracted(pkg, title, title, it.toString(), sbn.postTime, false, false)
+            return lines.mapNotNull { line ->
+                val text = line?.toString()?.trim().orEmpty()
+                if (text.isBlank()) return@mapNotNull null
+                val split = ThreadNormalizer.splitInlineSender(normTitle, normTitle, text)
+                val isOut = knownSelfName.isNotBlank() &&
+                    split.sender != null && split.sender.equals(knownSelfName, ignoreCase = true)
+                Extracted(
+                    pkg = pkg,
+                    title = normTitle,
+                    sender = split.sender,
+                    body = split.body,
+                    ts = sbn.postTime,
+                    isOutgoing = isOut,
+                    collapsed = collapsedRe.containsMatchIn(split.body),
+                )
             }
         }
 
-        // 3) TEXT/BIG_TEXT thong thuong (Zalo, LINE...)
-        val body = ex.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
+        // 3) TEXT/BIG_TEXT thong thuong (Zalo, LINE, SMS...)
+        val rawBody = ex.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
             ?: ex.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
-        if (body.isBlank()) return emptyList()
-        val collapsed = collapsedRe.containsMatchIn(body) ||
-            collapsedRe.containsMatchIn(title.orEmpty())
-        return listOf(Extracted(pkg, title, title, body, sbn.postTime, false, collapsed))
+        if (rawBody.isBlank()) return emptyList()
+        val split = ThreadNormalizer.splitInlineSender(normTitle, normTitle, rawBody)
+        val collapsed = collapsedRe.containsMatchIn(split.body)
+        val isOut = knownSelfName.isNotBlank() &&
+            split.sender != null && split.sender.equals(knownSelfName, ignoreCase = true)
+        return listOf(
+            Extracted(
+                pkg = pkg,
+                title = normTitle,
+                sender = split.sender,
+                body = split.body,
+                ts = sbn.postTime,
+                isOutgoing = isOut,
+                collapsed = collapsed,
+            )
+        )
     }
 }
