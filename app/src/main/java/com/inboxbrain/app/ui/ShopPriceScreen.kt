@@ -19,13 +19,15 @@ import com.inboxbrain.app.collector.NotificationActionCache
 import com.inboxbrain.app.core.Folding
 import com.inboxbrain.app.core.Graph
 import com.inboxbrain.app.data.db.ShopOffer
+import com.inboxbrain.app.domain.ShopPriceParser
 import kotlinx.coroutines.launch
 
 private data class ShopCategoryGroup(
     val productKey: String,
     val displayName: String,
+    val icon: String,
     val offers: List<ShopOffer>,
-    val bestOffer: ShopOffer,
+    val bestOffer: ShopOffer?,
     val shopCount: Int,
 )
 
@@ -48,10 +50,10 @@ private fun ShopPriceReady(onOpenConv: (Long) -> Unit) {
     var editingOffer by remember { mutableStateOf<ShopOffer?>(null) }
     var usernameInput by remember { mutableStateOf("") }
 
-    // Gom theo tung muc san pham (Spotify, Claude API, ChatGPT Plus...),
-    // moi shop + cung goi chi giu bao gia MOI NHAT (tranh trung gia cu) va xep theo DON GIA RE NHAT.
+    // Gop bao gia thuc te + danh muc de xuat san (Spotify, Claude API, ChatGPT Plus...)
+    // Muc da co bao gia LUON dung tren cung kem gia re nhat; muc chua co hien san de bam & tim kiem!
     val categories = remember(offers) {
-        offers.groupBy { it.product_key }.map { (key, list) ->
+        val realGroups = offers.groupBy { it.product_key }.mapValues { (key, list) ->
             val latestPerShopPlan = list
                 .sortedByDescending { it.ts }
                 .distinctBy { "${it.conv_id}|${it.plan_duration.lowercase()}" }
@@ -61,18 +63,38 @@ private fun ShopPriceReady(onOpenConv: (Long) -> Unit) {
                     .thenBy { it.price_vnd }
                     .thenByDescending { it.ts }
             )
+            val name = sorted.first().product_name
             ShopCategoryGroup(
                 productKey = key,
-                displayName = sorted.first().product_name,
+                displayName = name,
+                icon = ShopPriceParser.iconForCategory(name),
                 offers = sorted,
                 bestOffer = sorted.first(),
                 shopCount = sorted.map { it.conv_id }.distinct().size,
             )
-        }.sortedWith(
+        }
+
+        val suggestedPlaceholders = ShopPriceParser.SUGGESTED_CATEGORIES.mapNotNull { (name, icon) ->
+            val key = Folding.fold(name).replace(Regex("[^a-z0-9]+"), " ").trim()
+            if (realGroups.containsKey(key)) null
+            else ShopCategoryGroup(
+                productKey = key,
+                displayName = name,
+                icon = icon,
+                offers = emptyList(),
+                bestOffer = null,
+                shopCount = 0,
+            )
+        }
+
+        val sortedReal = realGroups.values.sortedWith(
             compareByDescending<ShopCategoryGroup> { it.shopCount }
                 .thenBy { it.displayName.lowercase() }
         )
+        sortedReal + suggestedPlaceholders
     }
+
+    val realCount = remember(categories) { categories.count { it.offers.isNotEmpty() } }
 
     if (editingOffer != null) {
         val target = editingOffer!!
@@ -106,7 +128,7 @@ private fun ShopPriceReady(onOpenConv: (Long) -> Unit) {
         )
     }
 
-    // CAP 2: Khi da bam vao 1 muc san pham (vd: Spotify, Claude API...) -> hien danh sach cac ben ban
+    // CAP 2: Chi tiet 1 muc san pham (vd: Spotify, Claude API...)
     val activeCategory = remember(categories, selectedCategoryKey) {
         selectedCategoryKey?.let { key -> categories.firstOrNull { it.productKey == key } }
     }
@@ -141,11 +163,23 @@ private fun ShopPriceReady(onOpenConv: (Long) -> Unit) {
                 editingOffer = offer
             },
             onViewThread = onOpenConv,
+            onRescan = {
+                scope.launch {
+                    val n = Graph.repo.rescanRecentMessages()
+                    actionNote = if (n > 0) "Đã quét lại tin cũ, thêm $n báo giá!" else "Chưa thấy tin báo giá mới nào cho ${activeCategory.displayName}."
+                }
+            },
+            onSeedDemo = {
+                scope.launch {
+                    Graph.repo.seedDemoData()
+                    actionNote = "Đã nạp dữ liệu mẫu (Spotify, Claude API, ChatGPT, Cursor) để bạn xem thử!"
+                }
+            },
         )
         return
     }
 
-    // CAP 1: Danh muc san pham (Shop) — bam vao thu muon mua de xem danh sach cac shop ban
+    // CAP 1: Danh muc san pham (co san danh muc de xuat -> tim "spotify", "claude"... ra ngay lap tuc!)
     val filteredCategories = remember(categories, query) {
         val qFold = Folding.fold(query.trim())
         if (qFold.isBlank()) categories
@@ -156,18 +190,42 @@ private fun ShopPriceReady(onOpenConv: (Long) -> Unit) {
     }
 
     Column(Modifier.fillMaxSize()) {
-        Text(
-            "Shop so sánh giá (${categories.size} mục)",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Text(
-            "Bấm vào món muốn mua (Spotify, Claude API, ChatGPT...) để xem danh sách các shop xếp từ giá rẻ nhất / đơn vị.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "Shop so sánh giá",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    if (realCount > 0) "$realCount mục đã có báo giá · xếp từ rẻ nhất / đơn vị"
+                    else "Chọn mục muốn mua — giá tự cập nhật khi bot Telegram nhắn tin mới",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            TextButton(onClick = {
+                scope.launch {
+                    val n = Graph.repo.rescanRecentMessages()
+                    actionNote = if (n > 0) "Đã quét thêm $n báo giá từ tin gần đây." else "Đã kiểm tra xong tin gần đây."
+                }
+            }) { Text("Quét lại") }
+        }
 
-        Spacer(Modifier.height(8.dp))
+        if (actionNote != null) {
+            Text(
+                actionNote!!,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(bottom = 4.dp),
+            )
+        }
+
+        Spacer(Modifier.height(4.dp))
 
         OutlinedTextField(
             value = query,
@@ -187,7 +245,7 @@ private fun ShopPriceReady(onOpenConv: (Long) -> Unit) {
         if (filteredCategories.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                 Text(
-                    "Chưa có sản phẩm nào trong Shop.\nKhi các bot Telegram nhắn tin báo giá (hoặc bạn vào Cài đặt → \"Tạo dữ liệu mẫu\" để xem thử Spotify / Claude API / ChatGPT), các mục sản phẩm sẽ tự hiện ở đây.",
+                    "Chưa có mục \"$query\". Khi bot Telegram nhắn tin có tên sản phẩm này kèm giá, mục đó sẽ tự xuất hiện tại đây.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -214,40 +272,66 @@ private fun CategoryCard(
     onClick: () -> Unit,
 ) {
     val best = group.bestOffer
-    val unitPriceText = best.unit_price_display.ifBlank { best.price_display }
-    ElevatedCard(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
-    ) {
-        Row(
-            Modifier.fillMaxWidth().padding(14.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+    if (best != null) {
+        val unitPriceText = best.unit_price_display.ifBlank { best.price_display }
+        ElevatedCard(
+            modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
         ) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    group.displayName,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.height(3.dp))
-                Text(
-                    "Rẻ nhất: $unitPriceText",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                Text(
-                    "${group.shopCount} shop đang bán (${group.offers.size} mức giá) · rẻ nhất tại ${best.shop_name}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            Row(
+                Modifier.fillMaxWidth().padding(14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "${group.icon} ${group.displayName}",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        "Rẻ nhất: $unitPriceText",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        "${group.shopCount} shop đang bán · rẻ nhất tại ${best.shop_name}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Text("→", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
             }
-            Spacer(Modifier.width(8.dp))
-            Text("→", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
+        }
+    } else {
+        OutlinedCard(
+            modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+        ) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "${group.icon} ${group.displayName}",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        "Đang chờ shop Telegram nhắn báo giá mới...",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Text("→", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
 }
@@ -260,6 +344,8 @@ private fun ShopCategoryDetail(
     onTapShopName: (ShopOffer) -> Unit,
     onSetUsername: (ShopOffer) -> Unit,
     onViewThread: (Long) -> Unit,
+    onRescan: () -> Unit,
+    onSeedDemo: () -> Unit,
 ) {
     Column(Modifier.fillMaxSize()) {
         Row(
@@ -270,14 +356,15 @@ private fun ShopCategoryDetail(
             Spacer(Modifier.width(4.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    category.displayName,
+                    "${category.icon} ${category.displayName}",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    "${category.shopCount} shop · xếp từ rẻ nhất / đơn vị · bấm tên shop để sang Telegram",
+                    if (category.shopCount > 0) "${category.shopCount} shop · xếp từ rẻ nhất / đơn vị · bấm tên shop sang Tele"
+                    else "Chưa có tin báo giá mới kể từ lúc bật quyền",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -295,20 +382,41 @@ private fun ShopCategoryDetail(
 
         Spacer(Modifier.height(6.dp))
 
-        LazyColumn(
-            Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            itemsIndexed(category.offers, key = { _, o -> o.id }) { idx, offer ->
-                val isCheapest = idx == 0 && offer.stock_status != "Hết hàng"
-                SellerRankCard(
-                    rank = idx + 1,
-                    offer = offer,
-                    isCheapest = isCheapest,
-                    onTapShopName = { onTapShopName(offer) },
-                    onSetUsername = { onSetUsername(offer) },
-                    onViewThread = { onViewThread(offer.conv_id) },
-                )
+        if (category.offers.isEmpty()) {
+            OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Chưa có shop nào báo giá ${category.displayName}",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        "App chỉ bắt được thông báo MỚI kể từ khi bật quyền (Android không cho đọc ngược lịch sử cũ trong Telegram). Khi bot/shop Telegram nhắn tin mới có \"${category.displayName}\" kèm giá, danh sách shop rẻ nhất sẽ tự hiện ở đây.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilledTonalButton(onClick = onRescan) { Text("Quét lại tin đã nhận") }
+                        OutlinedButton(onClick = onSeedDemo) { Text("Xem thử dữ liệu mẫu") }
+                    }
+                }
+            }
+        } else {
+            LazyColumn(
+                Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                itemsIndexed(category.offers, key = { _, o -> o.id }) { idx, offer ->
+                    val isCheapest = idx == 0 && offer.stock_status != "Hết hàng"
+                    SellerRankCard(
+                        rank = idx + 1,
+                        offer = offer,
+                        isCheapest = isCheapest,
+                        onTapShopName = { onTapShopName(offer) },
+                        onSetUsername = { onSetUsername(offer) },
+                        onViewThread = { onViewThread(offer.conv_id) },
+                    )
+                }
             }
         }
     }
@@ -373,7 +481,6 @@ private fun SellerRankCard(
 
             Spacer(Modifier.height(6.dp))
 
-            // TEN SHOP BAM DUOC DE CHUYEN HUONG THANG QUA TELEGRAM
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,

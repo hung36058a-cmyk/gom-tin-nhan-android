@@ -28,6 +28,8 @@ class Repo(private val db: InboxDb) {
 
     suspend fun ingest(e: Extracted, nkey: String, un: Long, msgHash: String) {
         val normTitle = ThreadNormalizer.normalizeTitle(e.title, e.pkg)
+        val titleSearch = Folding.fold(normTitle)
+        val previewText = e.body.trim().take(160)
         val tk = ThreadNormalizer.threadKey(e.pkg, normTitle)
         val looksShop = ShopPriceParser.looksLikeShop(e.pkg, normTitle, e.body)
         val parsedOffers = if (looksShop) ShopPriceParser.parseOffers(e.body, normTitle) else emptyList()
@@ -44,12 +46,14 @@ class Repo(private val db: InboxDb) {
                     app_pkg = e.pkg,
                     thread_key = tk,
                     title = normTitle,
+                    title_search = titleSearch,
+                    last_preview = previewText,
                     last_ts = e.ts,
                     is_shop = autoShop,
                     shop_username = detectedUser,
                 )
             )
-            dao.touchConv(convId, normTitle, e.ts)
+            dao.touchConv(convId, normTitle, titleSearch, previewText, e.ts)
 
             val conv = dao.getConversation(convId)
             val isShopConv = (conv?.is_shop == true) || autoShop
@@ -361,6 +365,9 @@ class Repo(private val db: InboxDb) {
     suspend fun setDraftStatus(id: Long, status: Int) = dao.setDraftStatus(id, status)
     fun observePendingDrafts() = dao.observePendingDrafts()
     fun observeVisibleDrafts() = dao.observeVisibleDrafts()
+    fun observeOpenTaskCount() = dao.observeOpenTaskCount()
+    fun observePendingDraftCount() = dao.observePendingDraftCount()
+    fun observeShopCategoryCount() = dao.observeShopCategoryCount()
 
     fun observeShopOffers() = dao.observeShopOffers()
 
@@ -380,8 +387,22 @@ class Repo(private val db: InboxDb) {
     fun observeSeenApps() = dao.observeSeenApps()
 
     suspend fun search(raw: String): List<Message> {
-        val fts = Folding.toFtsQuery(raw)
-        if (fts.isBlank()) return emptyList()
-        return dao.search(fts)
+        val folded = Folding.fold(raw).trim()
+        if (folded.isBlank()) return emptyList()
+        val ftsQuery = Folding.toFtsQuery(raw)
+        val ftsHits = if (ftsQuery.isNotBlank()) {
+            try { dao.searchFts(ftsQuery) } catch (_: Exception) { emptyList() }
+        } else {
+            emptyList()
+        }
+        val likeHits = try {
+            dao.searchLike("%$folded%")
+        } catch (_: Exception) {
+            emptyList()
+        }
+        return (ftsHits + likeHits)
+            .distinctBy { it.id }
+            .sortedByDescending { it.ts }
+            .take(100)
     }
 }

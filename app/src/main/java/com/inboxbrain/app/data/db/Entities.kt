@@ -16,6 +16,8 @@ data class Conversation(
     // hash(pkg + ten hoi thoai da chuan hoa)
     val thread_key: String,
     val title: String,
+    val title_search: String = "",
+    val last_preview: String = "",
     val last_ts: Long,
     val unread_count: Int = 0,
     // P2.5: danh dau hoi thoai la shop/bot bao gia Telegram de tach khoi hop thu ca nhan

@@ -31,7 +31,9 @@ import com.inboxbrain.app.data.db.SelfName
 import com.inboxbrain.app.llm.ModelStore
 import com.inboxbrain.app.work.DigestNotifier
 import com.inboxbrain.app.work.DigestScheduler
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private data class AppToggleItem(
     val pkg: String,
@@ -104,32 +106,36 @@ fun SettingsScreen(granted: Boolean, onCheck: () -> Unit) {
         }
     }
 
-    val appItems = remember(seenApps) {
-        val seenMap = seenApps.associateBy { it.pkg }
-        val pm = ctx.packageManager
-        val installedDefaults = AppFilter.DEFAULT_ALLOWED_PACKAGES.filter { pkg ->
-            seenMap.containsKey(pkg) || try {
-                pm.getApplicationInfo(pkg, 0)
-                true
-            } catch (_: Exception) {
-                false
+    // Quet PackageManager tren Dispatchers.IO -> KHONG BAO GIO gay lag khung hinh khi chuyen sang Cai dat!
+    var appItems by remember { mutableStateOf<List<AppToggleItem>>(emptyList()) }
+    LaunchedEffect(seenApps) {
+        appItems = withContext(Dispatchers.IO) {
+            val seenMap = seenApps.associateBy { it.pkg }
+            val pm = ctx.packageManager
+            val installedDefaults = AppFilter.DEFAULT_ALLOWED_PACKAGES.filter { pkg ->
+                seenMap.containsKey(pkg) || try {
+                    pm.getApplicationInfo(pkg, 0)
+                    true
+                } catch (_: Exception) {
+                    false
+                }
             }
-        }
-        val allPkgs = (installedDefaults + seenApps.map { it.pkg }).distinct()
-        allPkgs.map { pkg ->
-            val seen = seenMap[pkg]
-            AppToggleItem(
-                pkg = pkg,
-                label = seen?.label?.takeIf { it.isNotBlank() && it != pkg } ?: Graph.appName(pkg),
-                isDefault = AppFilter.isDefaultAllowed(pkg),
-                notiCount = seen?.noti_count ?: 0,
+            val allPkgs = (installedDefaults + seenApps.map { it.pkg }).distinct()
+            allPkgs.map { pkg ->
+                val seen = seenMap[pkg]
+                AppToggleItem(
+                    pkg = pkg,
+                    label = seen?.label?.takeIf { it.isNotBlank() && it != pkg } ?: Graph.appName(pkg),
+                    isDefault = AppFilter.isDefaultAllowed(pkg),
+                    notiCount = seen?.noti_count ?: 0,
+                )
+            }.sortedWith(
+                compareByDescending<AppToggleItem> { Prefs.isAppEnabled(ctx, it.pkg) }
+                    .thenByDescending { it.isDefault }
+                    .thenByDescending { it.notiCount }
+                    .thenBy { it.label.lowercase() }
             )
-        }.sortedWith(
-            compareByDescending<AppToggleItem> { Prefs.isAppEnabled(ctx, it.pkg) }
-                .thenByDescending { it.isDefault }
-                .thenByDescending { it.notiCount }
-                .thenBy { it.label.lowercase() }
-        )
+        }
     }
 
     val byPkg = remember(candidates) { candidates.groupBy { it.pkg } }

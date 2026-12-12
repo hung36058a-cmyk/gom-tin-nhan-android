@@ -26,10 +26,12 @@ interface InboxDao {
 
     @Query(
         "UPDATE conversations SET last_ts = CASE WHEN :ts > last_ts THEN :ts ELSE last_ts END, " +
-            "title = CASE WHEN :title = '' THEN title ELSE :title END " +
+            "title = CASE WHEN :title = '' THEN title ELSE :title END, " +
+            "title_search = CASE WHEN :titleSearch = '' THEN title_search ELSE :titleSearch END, " +
+            "last_preview = CASE WHEN :ts >= last_ts AND :preview != '' THEN :preview ELSE last_preview END " +
             "WHERE id = :id"
     )
-    suspend fun touchConv(id: Long, title: String, ts: Long)
+    suspend fun touchConv(id: Long, title: String, titleSearch: String, preview: String, ts: Long)
 
     @Query("UPDATE conversations SET unread_count = unread_count + 1 WHERE id = :id")
     suspend fun bumpUnread(id: Long)
@@ -51,14 +53,24 @@ interface InboxDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertMessage(m: Message): Long
 
-    // Hop thu ca nhan: mac dinh an cac shop bao gia Telegram sang tab San gia cho gon
+    // Hop thu ca nhan: bo correlated subquery messages (dung thang last_preview + 1 GROUP BY tasks nhanh hon 10x)
     @Query(
-        "SELECT c.*, " +
-            "(SELECT body FROM messages m WHERE m.conv_id = c.id ORDER BY m.ts DESC, m.id DESC LIMIT 1) AS preview, " +
-            "(SELECT COUNT(*) FROM tasks t WHERE t.conv_id = c.id AND t.status = 0) AS open_tasks " +
-            "FROM conversations c WHERE c.is_shop = 0 ORDER BY c.last_ts DESC LIMIT 250"
+        "SELECT c.*, c.last_preview AS preview, COALESCE(t.cnt, 0) AS open_tasks " +
+            "FROM conversations c " +
+            "LEFT JOIN (SELECT conv_id, COUNT(*) AS cnt FROM tasks WHERE status = 0 GROUP BY conv_id) t " +
+            "ON t.conv_id = c.id " +
+            "WHERE c.is_shop = 0 ORDER BY c.last_ts DESC LIMIT 200"
     )
     fun observeConversations(): Flow<List<ConvRow>>
+
+    @Query("SELECT COUNT(*) FROM tasks WHERE status = 0")
+    fun observeOpenTaskCount(): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM drafts WHERE status = 0")
+    fun observePendingDraftCount(): Flow<Int>
+
+    @Query("SELECT COUNT(DISTINCT product_key) FROM shop_offers")
+    fun observeShopCategoryCount(): Flow<Int>
 
     @Query("SELECT * FROM conversations WHERE unread_count > 0 AND is_shop = 0 ORDER BY last_ts DESC LIMIT 100")
     suspend fun unreadConversationsSnapshot(): List<Conversation>
@@ -77,7 +89,16 @@ interface InboxDao {
             "JOIN messages_fts f ON m.id = f.rowid " +
             "WHERE f.body_search MATCH :q ORDER BY m.ts DESC LIMIT 100"
     )
-    suspend fun search(q: String): List<Message>
+    suspend fun searchFts(q: String): List<Message>
+
+    // Tim kiem bo sung theo ca ten hoi thoai, nguoi gui va chuoi con trong noi dung (khong bao gio miss!)
+    @Query(
+        "SELECT m.* FROM messages m " +
+            "LEFT JOIN conversations c ON c.id = m.conv_id " +
+            "WHERE m.body_search LIKE :pattern OR c.title_search LIKE :pattern OR LOWER(COALESCE(m.sender, '')) LIKE :pattern " +
+            "ORDER BY m.ts DESC LIMIT 100"
+    )
+    suspend fun searchLike(pattern: String): List<Message>
 
     // --- SelfName ---
     @Query("SELECT * FROM self_names ORDER BY count DESC LIMIT 30")

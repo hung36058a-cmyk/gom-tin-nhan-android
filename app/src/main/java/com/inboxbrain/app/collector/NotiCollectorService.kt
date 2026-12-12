@@ -46,13 +46,13 @@ class NotiCollectorService : NotificationListenerService() {
         if (sbn.isOngoing) return
         if (sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
 
-        val appLabel = Graph.appName(pkg)
         val postTime = sbn.postTime
         val enabled = Prefs.isAppEnabled(this, pkg)
 
         if (!enabled) {
-            NotiDiag.logEvent("⊘ $appLabel ($pkg) đang tắt trong bộ lọc")
-            Graph.scope.launch {
+            Graph.ingestScope.launch {
+                val appLabel = Graph.appName(pkg)
+                NotiDiag.logEvent("⊘ $appLabel ($pkg) đang tắt trong bộ lọc")
                 Graph.warmUp()
                 Graph.repo.recordSeenApp(pkg, appLabel, postTime)
             }
@@ -63,11 +63,11 @@ class NotiCollectorService : NotificationListenerService() {
         val items = try {
             Extractor.extract(packageName, sbn, knownSelf)
         } catch (e: Exception) {
-            NotiDiag.logError("Extractor ($appLabel): ${e.message}")
+            NotiDiag.logError("Extractor ($pkg): ${e.message}")
             return
         }
         if (items.isEmpty()) {
-            NotiDiag.logEvent("⊘ $appLabel không có chữ để gom")
+            NotiDiag.logEvent("⊘ $pkg không có chữ để gom")
             return
         }
 
@@ -79,7 +79,8 @@ class NotiCollectorService : NotificationListenerService() {
             }
         } catch (_: Throwable) {}
 
-        Graph.scope.launch {
+        Graph.ingestScope.launch {
+            val appLabel = Graph.appName(pkg)
             try {
                 Graph.warmUp()
                 Graph.repo.recordSeenApp(pkg, appLabel, postTime)

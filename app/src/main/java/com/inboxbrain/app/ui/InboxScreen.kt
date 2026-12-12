@@ -31,6 +31,7 @@ import com.inboxbrain.app.data.db.TaskItem
 import com.inboxbrain.app.domain.DigestBuilder
 import com.inboxbrain.app.domain.DigestSummary
 import com.inboxbrain.app.domain.TaskType
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -98,8 +99,18 @@ private fun InboxReady(
     val openTasks by Graph.repo.observeOpenTasks().collectAsState(initial = emptyList<TaskItem>())
     var results by remember { mutableStateOf<List<Message>>(emptyList()) }
 
+    var searching by remember { mutableStateOf(false) }
+
     LaunchedEffect(q) {
-        results = if (q.isBlank()) emptyList() else Graph.repo.search(q)
+        if (q.isBlank()) {
+            results = emptyList()
+            searching = false
+        } else {
+            searching = true
+            delay(180)
+            results = Graph.repo.search(q)
+            searching = false
+        }
     }
 
     val digest = remember(convs, openTasks) {

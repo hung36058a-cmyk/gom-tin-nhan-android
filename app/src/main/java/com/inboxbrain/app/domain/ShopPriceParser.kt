@@ -23,6 +23,28 @@ data class ParsedShopOffer(
 object ShopPriceParser {
     const val USD_TO_VND = 25_500L
 
+    // Danh muc de xuat san trong tab Shop (hien thi ngay de bam/tim kiem; muc nao da co bao gia tu nhay len dau)
+    val SUGGESTED_CATEGORIES: List<Pair<String, String>> = listOf(
+        "Spotify" to "🎵",
+        "Claude API" to "🤖",
+        "ChatGPT Plus" to "💬",
+        "Claude Pro" to "✨",
+        "Cursor Pro" to "💻",
+        "OpenAI API" to "🔑",
+        "Canva Pro" to "🎨",
+        "YouTube Premium" to "▶️",
+        "Netflix" to "🎬",
+        "CapCut Pro" to "✂️",
+        "Gemini" to "💎",
+        "GitHub Copilot" to "🐙",
+        "Perplexity Pro" to "🔎",
+        "OpenRouter API" to "🌐",
+        "VPN" to "🛡️",
+    )
+
+    fun iconForCategory(name: String): String =
+        SUGGESTED_CATEGORIES.firstOrNull { it.first.equals(name, ignoreCase = true) }?.second ?: "📦"
+
     private val shopTitleCueRe = Regex(
         "\\b(?:bot|shop|store|acc|account|saas|premium|api|key|kho|gia re|digital|license|market)\\b",
         RegexOption.IGNORE_CASE,

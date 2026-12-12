@@ -26,6 +26,9 @@ object Graph {
         try { workerErrorFile.writeText(trace) } catch (_: Throwable) {}
     }
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + eh)
+    // Ghi DB tuan tu tren 1 thread rieng de tranh tranh chap khoa SQLCipher khi nhieu bot Tele ban tin cung luc
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val ingestScope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1) + eh)
 
     sealed interface DbState {
         data object Loading : DbState

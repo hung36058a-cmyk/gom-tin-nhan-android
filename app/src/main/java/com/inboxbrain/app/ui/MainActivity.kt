@@ -13,6 +13,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -29,11 +30,11 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.inboxbrain.app.collector.NotiCollectorService
+import com.inboxbrain.app.core.AppFilter
 import com.inboxbrain.app.core.Graph
 import com.inboxbrain.app.core.NotiDiag
-import com.inboxbrain.app.data.db.DraftReply
-import com.inboxbrain.app.data.db.ShopOffer
-import com.inboxbrain.app.data.db.TaskItem
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -52,6 +53,13 @@ fun Root() {
         mutableStateOf(NotificationManagerCompat.getEnabledListenerPackages(ctx).contains(ctx.packageName))
     }
 
+    // Nap san ten cac app nhan tin pho bien tren thread nen -> UI khong bao gio khuc khac do PackageManager IPC
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            AppFilter.DEFAULT_ALLOWED_PACKAGES.forEach { Graph.appName(it) }
+        }
+    }
+
     // Tu dong kiem tra lai quyen & xin One UI ket noi lai dich vu moi khi quay lai app
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -68,21 +76,22 @@ fun Root() {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    // Chi dung 3 query COUNT(*) sieu nhe o tang Root thay vi tai hang tram dong -> chuyen tab sieu muot!
     val dbState by Graph.dbState.collectAsState()
-    val openTasks by if (dbState == Graph.DbState.Ready) {
-        Graph.repo.observeOpenTasks().collectAsState(initial = emptyList<TaskItem>())
+    val openTaskCount by if (dbState == Graph.DbState.Ready) {
+        Graph.repo.observeOpenTaskCount().collectAsState(initial = 0)
     } else {
-        remember { mutableStateOf(emptyList<TaskItem>()) }
+        remember { mutableIntStateOf(0) }
     }
-    val pendingDrafts by if (dbState == Graph.DbState.Ready) {
-        Graph.repo.observePendingDrafts().collectAsState(initial = emptyList<DraftReply>())
+    val pendingDraftCount by if (dbState == Graph.DbState.Ready) {
+        Graph.repo.observePendingDraftCount().collectAsState(initial = 0)
     } else {
-        remember { mutableStateOf(emptyList<DraftReply>()) }
+        remember { mutableIntStateOf(0) }
     }
-    val shopOffers by if (dbState == Graph.DbState.Ready) {
-        Graph.repo.observeShopOffers().collectAsState(initial = emptyList<ShopOffer>())
+    val shopCatCount by if (dbState == Graph.DbState.Ready) {
+        Graph.repo.observeShopCategoryCount().collectAsState(initial = 0)
     } else {
-        remember { mutableStateOf(emptyList<ShopOffer>()) }
+        remember { mutableIntStateOf(0) }
     }
 
     val convId = openedConvId
@@ -98,12 +107,11 @@ fun Root() {
         return
     }
 
-    val shopCatCount = remember(shopOffers) { shopOffers.map { it.product_key }.distinct().size }
     val tabs = listOf(
         "📥" to "Hộp thư",
-        "✅" to if (openTasks.isNotEmpty()) "Việc (${openTasks.size})" else "Việc",
+        "✅" to if (openTaskCount > 0) "Việc ($openTaskCount)" else "Việc",
         "🛒" to if (shopCatCount > 0) "Shop ($shopCatCount)" else "Shop",
-        "✍️" to if (pendingDrafts.isNotEmpty()) "Nháp (${pendingDrafts.size})" else "Nháp",
+        "✍️" to if (pendingDraftCount > 0) "Nháp ($pendingDraftCount)" else "Nháp",
         "⚙️" to "Cài đặt",
     )
 
