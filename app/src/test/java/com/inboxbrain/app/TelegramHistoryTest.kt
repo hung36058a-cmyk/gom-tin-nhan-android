@@ -12,6 +12,16 @@ import org.junit.Test
 
 class TelegramHistoryTest {
     @Test
+    fun readsStockOnButtonsAndDualCurrencyChannel() {
+        val dual = ShopPriceParser.parseOffers("Canva Pro 1 tháng\nGiá: 89.000đ • $3.50\nTổng còn: 0").single()
+        assertEquals(89_000L, dual.priceVnd)
+        assertEquals("Hết hàng", dual.stockStatus)
+        val button = ShopPriceParser.parseOffers("Suno Pro 2 Months - 4.2 USDT (Kho: 9)").single()
+        assertEquals(53_550L, button.unitPriceVnd)
+        assertEquals("Còn hàng", button.stockStatus)
+    }
+
+    @Test
     fun stockAlertsKeepTheirPlanAndIgnoreNonPriceAmounts() {
         fun parse(title: String, count: Int) = ShopPriceParser.parseOffers(
             "$title\n📦 Tồn kho: $count\n💰 Giá bán: 132.000đ • $5.20", knownOnly = true

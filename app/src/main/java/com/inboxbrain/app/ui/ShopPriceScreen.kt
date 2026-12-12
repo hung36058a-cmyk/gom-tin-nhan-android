@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -381,7 +382,7 @@ private fun CategoryCard(
                         color = BrandColors.Emerald,
                     )
                     Text(
-                        "${group.shopCount} shop đang bán · tốt nhất tại ${best.shop_name}",
+                        "${group.shopCount} shop báo giá · thấp nhất tại ${best.shop_name}",
                         style = MaterialTheme.typography.bodySmall,
                         color = BrandColors.Muted,
                         maxLines = 1,
@@ -416,6 +417,15 @@ private fun ShopCategoryDetail(
     onRescan: () -> Unit,
     onSeedDemo: () -> Unit,
 ) {
+    fun term(o: ShopOffer) = when (o.plan_duration) {
+        "30 ngày", "1 tháng" -> "1 tháng / 30 ngày"
+        "" -> "Chưa rõ kỳ hạn"
+        else -> o.plan_duration
+    }
+    val terms = category.offers.map { term(it) }.distinct()
+    var selectedTerm by remember(category.productKey, terms) { mutableStateOf<String?>(null) }
+    val visible = category.offers.filter { selectedTerm == null || term(it) == selectedTerm }
+    val sellers = visible.filter { it.stock_status != "Hết hàng" }.map { ShopRanking.seller(it) }.distinct().size
     Column(Modifier.fillMaxSize()) {
         Row(
             Modifier.fillMaxWidth().padding(bottom = 6.dp),
@@ -432,7 +442,7 @@ private fun ShopCategoryDetail(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    if (category.shopCount > 0) "${category.shopCount} shop · rẻ nhất / đơn vị · bấm tên shop sang Telegram"
+                    if (sellers > 0) "$sellers shop · giá theo tin gần nhất của từng gói"
                     else if (category.offers.isEmpty()) "Chưa có tin báo giá mới" else "Tất cả đã hết hàng",
                     style = MaterialTheme.typography.labelSmall,
                     color = BrandColors.Muted,
@@ -449,8 +459,16 @@ private fun ShopCategoryDetail(
             )
         }
 
-        if (category.offers.any { it.price_display.startsWith("$") }) {
-            Text("Quy đổi ước tính 1 USD ≈ 25.500đ", style = MaterialTheme.typography.bodySmall)
+        if (terms.size > 1) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                item { FilterChip(selectedTerm == null, { selectedTerm = null }, { Text("Tất cả") }) }
+                items(terms) { term ->
+                    FilterChip(selectedTerm == term, { selectedTerm = term }, { Text(term) })
+                }
+            }
+        }
+        if (visible.any { it.price_display.startsWith("$") }) {
+            Text("Quy đổi ước tính 1 USD/USDT ≈ 25.500đ", style = MaterialTheme.typography.bodySmall)
         }
         Spacer(Modifier.height(6.dp))
 
@@ -484,7 +502,7 @@ private fun ShopCategoryDetail(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 contentPadding = PaddingValues(bottom = 12.dp),
             ) {
-                itemsIndexed(category.offers, key = { _, o -> o.id }) { idx, offer ->
+                itemsIndexed(visible, key = { _, o -> o.id }) { idx, offer ->
                     val isCheapest = idx == 0 && offer.stock_status != "Hết hàng"
                     SellerRankCard(
                         rank = idx + 1,
@@ -538,7 +556,7 @@ private fun SellerRankCard(
                     )
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(TimeFormat.fullTime(offer.ts), style = MaterialTheme.typography.labelSmall, color = BrandColors.Muted)
+                    Text(TimeFormat.fullTime(offer.ts) + if (System.currentTimeMillis() - offer.ts > 604800000L) " · cũ hơn 7 ngày" else "", style = MaterialTheme.typography.labelSmall, color = BrandColors.Muted)
                     if (offer.shop_username.isBlank()) {
                         Spacer(Modifier.width(8.dp))
                         Text(

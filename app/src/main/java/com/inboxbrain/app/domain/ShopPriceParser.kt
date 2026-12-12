@@ -66,6 +66,14 @@ object ShopPriceParser {
     // Nhom danh muc san pham chuan de bam vao 1 muc (vd Spotify, Claude API, ChatGPT Plus)
     // la gom chung tat ca cac ben ban thu do!
     private val categoryRules: List<Pair<Regex, String>> = listOf(
+        Regex("""\bapi\b.*\bclaude\b""") to "Claude API",
+        Regex("""\bapi\b.*\b(?:chatgpt|codex|openai)\b|\bchatgpt\b.*\bapi\b""") to "OpenAI API",
+        Regex("""\bgrok\b.*\bapi\b""") to "Grok API",
+        Regex("""\b(?:admin|owner)\b.*\b(?:office|microsoft|o)\s*365\b""") to "Microsoft 365 Admin",
+        Regex("""\b(?:office|microsoft|o)\s*365\b.*\b(?:admin|owner)\b""") to "Microsoft 365 Admin",
+        Regex("""\bmuse\s*ai\b""") to "Muse AI",
+        Regex("""\bgamma\s*ai\b""") to "Gamma AI",
+        Regex("""\bwispr\s*flow\b""") to "Wispr Flow",
         Regex("""\b(?:chat\s*)?gpt\b.*\btrial\b""") to "ChatGPT Trial",
         Regex("""\bgemini\s*(?:ai\s*)?plus\b""") to "Gemini Plus",
         Regex("""\b(?:capcut|cap cut)\b.*\bteam\b""") to "CapCut Team",
@@ -200,13 +208,16 @@ object ShopPriceParser {
     }
 
     private val priceTag = Regex("""(?m)^[^\p{L}\d\n]{0,16}(?:gia(?: ban)?|price)\s*[:：][ \t]*(.+)$""")
-    private val inventory = Regex("""\b(?:ton kho(?: hien tai)?|kho hien tai|stock|available|so luong con lai)\s*[:：]\s*([\d,.]+)""")
+    private val inventory = Regex("""\b(?:ton kho(?: hien tai)?|kho hien tai|tong con|stock|available|so luong con lai)\s*[:：]\s*([\d,.]+)""")
     private val warranty = Regex("""\b(?:bh|bao hanh|warranty)\s*[:\-]?\s*\d+\s*(?:ngay|thang|days?|months?|[dh])\b|\b\d+[- ](?:day|hour)s? warranty\b""")
     private val range = Regex("""\b(\d{1,3})\s*[-–—~]\s*(\d{1,3})\s*(days?|ngay|d|months?|thang|th)\b""")
     private val tier = Regex("""\b(?:s?vip\+?|creator|premium|ultra|team|pro|max|plus|one|standard|basic)(?!\w)""")
     private val quota = Regex("""\b\d+(?:[.,]\d+)?(?:k\d*|m|b)?(?:\s*[-–]\s*\d+(?:k\d*)?)?\s*(?:credits?|cre|tokens?|videos?|gb|tb)\b|\b\d+k\d*(?:\s*[-–]\s*\d+k\d*)?\b""")
-    private val tiered = setOf("Meitu", "Wink", "Xingtu", "Kling", "HeyGen", "Dreamina", "Higgsfield", "Runway", "Suno", "OpenArt", "Freepik", "Surfshark")
+    private val tiered = setOf("Meitu", "Wink", "Xingtu", "Kling", "HeyGen", "Dreamina", "Higgsfield", "Runway", "Suno", "OpenArt", "Freepik", "Surfshark", "Gamma AI", "Wispr Flow")
     private val codePlan = Regex("""\b(?:cdk|code|link)\b""")
+
+    private val buttonPrice = Regex("""(?i)^\s*(.{2,180}?)\s*[-–—:|]\s*(\d+(?:[.,]\d{1,2})?\s*USDT?)\s*\((?:Kho|Stock):\s*([\d,.]+)\)\s*$""")
+    private val productLabel = Regex("""(?:^|\s)san pham\s*[:：]""")
 
     // A stock alert has one labelled selling price. Numbers in its heading are quotas, never prices.
     private fun stockAlert(body: String, user: String?): List<ParsedShopOffer>? {
@@ -217,13 +228,17 @@ object ShopPriceParser {
         if (unrelated.containsMatchIn(folded)) return emptyList()
         val index = folded.take(tag.range.first).count { it == '\n' }
         val lines = body.lines()
-        val title = lines.take(index).lastOrNull { hasProduct(it) }?.trim() ?: return emptyList()
+        val before = lines.take(index)
+        val title = (before.lastOrNull { productLabel.containsMatchIn(Folding.fold(it)) }
+            ?: before.lastOrNull { hasProduct(it) })?.trim() ?: return emptyList()
         val category = detectCategoryInText(title) ?: return emptyList()
         val plan = Folding.fold(title).replace(warranty, "")
         val name = buildString {
             append(category)
             if (category in tiered) tier.find(plan)?.let { append(" " + it.value.uppercase().replace("+", " Plus")) }
             if (codePlan.containsMatchIn(plan)) append(" · Mã/link")
+            if (category == "Turnitin" && plan.contains("no ai")) append(" · Không AI")
+            if (category == "Turnitin" && plan.contains("have ai")) append(" · Có AI")
             quota.find(plan)?.let { append(" · " + it.value.replace(" ", "")) }
         }
         val offer = parseSingleLine(tag.groupValues[1], user, name, plan) ?: return emptyList()
@@ -237,6 +252,19 @@ object ShopPriceParser {
     // Only known products in automatic scans. Explicitly selected shops can use custom labels.
     fun parseOffers(body: String, convTitle: String = "", knownOnly: Boolean = false): List<ParsedShopOffer> {
         val globalUser = extractUsername(body) ?: extractUsername(convTitle)
+        if (body.contains("USD", ignoreCase = true) && body.contains('(')) {
+            val normalized = body.lines().map { buttonPrice.matchEntire(it) }
+            if (normalized.any { it != null }) {
+                val rows = body.lines()
+                return normalized.flatMapIndexed { i, match ->
+                    if (match == null) parseOffers(rows[i], convTitle, knownOnly = true)
+                    else {
+                        val (title, price, count) = match.destructured
+                        stockAlert("$title\nPrice: $price\nStock: $count", globalUser).orEmpty()
+                    }
+                }.distinct()
+            }
+        }
         stockAlert(body, globalUser)?.let { return it }
         val results = mutableListOf<ParsedShopOffer>()
         var header = detectCategoryInText(convTitle)
@@ -297,7 +325,7 @@ object ShopPriceParser {
 
         if (vndPrice != null) {
             price = vndPrice
-            val creditVal = parseCreditUsdAmount(folded)
+            val creditVal = if (inheritedCategory?.endsWith("API") == true && headerPlan.isNotBlank()) parseCreditUsdAmount(headerPlan) else parseCreditUsdAmount(folded)
             if (creditVal != null && creditVal > 0.0 && isApiLine) {
                 apiCreditUsd = creditVal
             }
