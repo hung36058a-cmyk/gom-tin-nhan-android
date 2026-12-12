@@ -1,6 +1,7 @@
 package com.inboxbrain.app.domain
 
 import com.google.gson.Strictness
+import com.inboxbrain.app.core.Folding
 import com.google.gson.stream.JsonReader
 import com.google.gson.stream.JsonToken
 import java.io.Reader
@@ -10,6 +11,31 @@ import java.time.ZoneId
 data class HistoryQuote(val messageId: Long, val time: Long, val offer: ParsedShopOffer)
 data class HistoryShop(val key: String, val title: String, val quotes: List<HistoryQuote>)
 data class HistoryScan(val chats: Int, val messages: Int, val shops: List<HistoryShop>)
+
+/** Only route to an explicitly bound handle or a peer from a Telegram export.
+ * A mention inside a price message can point to support, an advertiser, or another shop. */
+object TelegramShopLink {
+    private val handle = Regex("""(?i)(?:@|(?:https?://)?t\.me/)?([a-z][a-z0-9_]{3,31})/?""")
+    fun username(input: String) = handle.matchEntire(input.trim())?.groupValues?.get(1)
+        ?.takeUnless { it.lowercase() in setOf("joinchat", "share", "proxy", "login", "resolve", "addstickers") }
+
+    fun fromExport(key: String): String? {
+        val id = key.substringAfter(':', "").toLongOrNull()?.takeIf { it > 0 } ?: return null
+        return when (key.substringBefore(':')) {
+            "bot_chat" -> "user_id:$id"
+            "public_channel", "private_channel", "private_supergroup", "public_supergroup" -> "chat_id:$id"
+            else -> null
+        }
+    }
+
+    fun uri(target: String): String? {
+        username(target)?.let { return "tg://resolve?domain=$it" }
+        val (kind, id) = Regex("""(user_id|chat_id):([1-9][0-9]{0,18})""")
+            .matchEntire(target)?.destructured ?: return null
+        if (id.toLongOrNull() == null) return null
+        return "tg://openmessage?$kind=$id"
+    }
+}
 
 /** One pass over Telegram Desktop's result.json. Keep only the newest priced lines, never entire chats. */
 object TelegramHistory {
@@ -76,7 +102,7 @@ object TelegramHistory {
                             if (m == null || m.from == ownId && ownId.isNotEmpty()) continue
                             if ((type == "personal_chat" || type == "bot_chat") && id.isNotEmpty() &&
                                 m.from.startsWith("user") && m.from != "user$id") continue
-                            if (!money.containsMatchIn(m.body)) continue
+                            if (!money.containsMatchIn(m.body) && !ShopPriceParser.reportsSoldOut(Folding.fold(m.body))) continue
                             val offers = ShopPriceParser.parseOffers(m.body, title, knownOnly = true)
                             for (offer in offers) {
                                 val key = Triple(offer.productKey, offer.unitLabel, offer.planDuration)

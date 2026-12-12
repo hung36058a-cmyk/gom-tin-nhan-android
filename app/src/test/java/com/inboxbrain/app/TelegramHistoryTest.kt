@@ -7,10 +7,50 @@ import com.inboxbrain.app.data.db.SourcedOffer
 import com.inboxbrain.app.domain.ShopPriceParser
 import com.inboxbrain.app.domain.ShopRanking
 import com.inboxbrain.app.domain.TelegramHistory
+import com.inboxbrain.app.domain.TelegramShopLink
 import org.junit.Assert.*
 import org.junit.Test
 
 class TelegramHistoryTest {
+    @Test
+    fun targetsOnlySpecificTelegramChats() {
+        assertEquals("tg://resolve?domain=sample_bot", TelegramShopLink.uri("https://t.me/sample_bot"))
+        assertEquals("tg://resolve?domain=sample_bot", TelegramShopLink.uri("@sample_bot"))
+        assertEquals("tg://openmessage?user_id=5332211000",
+            TelegramShopLink.uri(TelegramShopLink.fromExport("bot_chat:5332211000")!!))
+        assertNull(TelegramShopLink.fromExport("paste:Shop"))
+        assertNull(TelegramShopLink.uri("https://t.me/example_bot?start=command"))
+        assertNull(TelegramShopLink.uri("user_id:0"))
+        assertNull(TelegramShopLink.uri(""))
+    }
+
+    @Test
+    fun distinguishesAdminAndSlotAndHonorsZeroOnBotSelections() {
+        fun parse(body: String) = ShopPriceParser.parseOffers(body, knownOnly = true).single()
+        val admin = parse("[ADMIN] ChatGPT TEAM 1M\nGiá: 150.000đ\nKho hiện tại: 0 tài khoản")
+        val slot = parse("Bạn đã chọn [SLOT] ChatGPT TEAM 1M - 80.000đ\nSố lượng còn lại: còn 4\nMô tả: gọi admin")
+        assertNotEquals(admin.productKey, slot.productKey)
+        assertEquals("Hết hàng", admin.stockStatus)
+        assertEquals("Còn hàng", slot.stockStatus)
+        val depleted = parse("[SLOT] ChatGPT TEAM 1M\nSố lượng còn lại: còn 0")
+        assertEquals(slot.productKey, depleted.productKey)
+        assertEquals(slot.planDuration, depleted.planDuration)
+        assertEquals("Hết hàng", depleted.stockStatus)
+        assertEquals("Không báo giá", depleted.priceDisplay)
+        assertEquals("Hết hàng", parse("Claude Pro 1 tháng 90k · còn 0").stockStatus)
+        assertEquals("Hết hàng", parse("ChatGPT Plus 1M 90k · hết số lượng").stockStatus)
+    }
+
+    @Test
+    fun zeroStockWithoutPriceSupersedesPriorQuoteInExport() {
+        val json = """{"name":"Sample","type":"bot_chat","id":45,"messages":[
+            {"id":1,"type":"message","date_unixtime":100,"text":"Claude Pro 1 tháng 150k"},
+            {"id":2,"type":"message","date_unixtime":110,"text":"Claude Pro 1 tháng\nTồn kho: 0"}]}"""
+        val current = TelegramHistory.scan(json.reader()).shops.single().quotes.single()
+        assertEquals(110000L, current.time)
+        assertEquals("Hết hàng", current.offer.stockStatus)
+    }
+
     @Test
     fun liveTelegramQuotesKeepTheirSourceAndDoNotCountReceipts() {
         val flat = ShopPriceParser.parseOffers("Zoom Pro 3 tháng Thêm: 2 Tồn kho: 8 Giá: 360.000đ", knownOnly = true).single()
@@ -149,6 +189,8 @@ class TelegramHistoryTest {
             item(3, "B", "tháng", 100_000), item(4, "C", "gói", 20_000),
             item(5, "D", "tháng", 10_000, "Hết hàng"), item(6, "E", "tháng", 5_000, key = "demo_1")
         ))
+        assertTrue(ShopRanking.groups(listOf(item(1, "Demo", "gói", 20_000, key = "demo_1"))).isEmpty())
+        assertTrue(ShopRanking.stockLabel(item(2, "Store", "gói", 20_000, "Còn hàng").offer).contains("chưa rõ"))
         val edu = item(8, "School", "tháng", 20_000)
         val separated = ShopRanking.groups(listOf(edu.copy(offer = edu.offer.copy(raw_line = "Claude Pro K12")),
             item(7, "B", "tháng", 100_000), item(6, "C", "tháng", 10_000)), since = 7)

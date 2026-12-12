@@ -162,8 +162,8 @@ object ShopPriceParser {
     private val vndFullRe = Regex("\\b(\\d{1,3}(?:[.,]\\d{3})+)\\s*(?:d|dong|vnd)?\\b", RegexOption.IGNORE_CASE)
     private val vndPlainRe = Regex("\\b(\\d{4,8})\\s*(?:d|dong|vnd)\\b", RegexOption.IGNORE_CASE)
 
-    private val outOfStockRe = Regex("\\b(?:het hang|out of stock|sold out|tam het)\\b", RegexOption.IGNORE_CASE)
-    private val inStockRe = Regex("\\b(?:con hang|in stock|restock|san hang|co hang|con \\d+)\\b", RegexOption.IGNORE_CASE)
+    private val outOfStockRe = Regex("\\b(?:het hang|het so luong|khong con hang|out of stock|sold out|tam het|het kho)\\b", RegexOption.IGNORE_CASE)
+    private val inStockRe = Regex("\\b(?:con hang|in stock|san hang|co hang)\\b", RegexOption.IGNORE_CASE)
 
     fun isTelegram(pkg: String): Boolean {
         val p = pkg.lowercase()
@@ -210,7 +210,16 @@ object ShopPriceParser {
     }
 
     private val priceTag = Regex("""(?m)^[^\p{L}\d\n]{0,16}(?:gia(?: ban)?|price)\s*[:：][ \t]*(.+)$""")
-    private val inventory = Regex("""\b(?:ton kho(?: hien tai)?|kho hien tai|tong con|stock|available|so luong con lai)\s*[:：]\s*([\d,.]+)""")
+    private val inventory = Regex("""\b(?:ton kho(?: hien tai)?|kho(?: hien tai)?|tong con|stock|available|so luong(?: con lai)?|con lai|con)\s*[:：]\s*(?:con\s*)?([0-9][0-9,.]*)""")
+    private val zeroStock = Regex("""\b(?:con(?: lai)?|ton kho|kho|so luong con lai|stock)\s*[:：]?\s*0+\b(?![.,]\d)|\bso luong con lai\s*[:：]\s*(?:da )?het\b""")
+
+    fun reportsSoldOut(folded: String) = outOfStockRe.containsMatchIn(folded) || zeroStock.containsMatchIn(folded)
+
+    internal fun teamRole(text: String): String = when {
+        Regex("""\b(?:admin|owner)\b""").containsMatchIn(text) -> "Admin"
+        Regex("""\b(?:slot|member)\b""").containsMatchIn(text) -> "Slot"
+        else -> ""
+    }
     private val warranty = Regex("""\b(?:bh|bao hanh|warranty)\s*[:\-]?\s*\d+\s*(?:ngay|thang|days?|months?|[dh])\b|\b\d+[- ](?:day|hour)s? warranty\b""")
     private val range = Regex("""\b(\d{1,3})\s*[-–—~]\s*(\d{1,3})\s*(days?|ngay|d|months?|thang|th)\b""")
     private val tier = Regex("""\b(?:s?vip\+?|creator|premium|ultra|team|pro|max|plus|one|standard|basic)(?!\w)""")
@@ -256,7 +265,7 @@ object ShopPriceParser {
             quota.find(plan)?.let { append(" · " + it.value.replace(" ", "")) }
         }
         val offer = parseSingleLine(tag.groupValues[1], user, name, plan) ?: return emptyList()
-        val empty = count?.none { it in '1'..'9' } == true || outOfStockRe.containsMatchIn(folded)
+        val empty = count?.none { it in '1'..'9' } == true || reportsSoldOut(folded)
         val option = when {
             Regex("""\bupi\b""").containsMatchIn(plan) -> "UPI"
             Regex("""\bpix(?:pay)?\b""").containsMatchIn(plan) -> "PIX"
@@ -294,6 +303,26 @@ object ShopPriceParser {
             }
         }
         stockAlert(body, globalUser)?.let { return it }
+        // A bot selection may contain a price on the title and a separate stock field.
+        // Ignore the product description below it, which can mention other plans or prices.
+        val summary = body.substringBefore("Mô tả:").substringBefore("Description:")
+        val statusText = Folding.fold(summary)
+        val count = inventory.find(statusText)?.groupValues?.get(1)
+        val soldOut = reportsSoldOut(statusText)
+        if (soldOut || count != null) {
+            val title = summary.lines().filter { hasProduct(it) }.singleOrNull()?.trim()
+            if (title != null && !unrelated.containsMatchIn(statusText) && !priceTag.containsMatchIn(statusText)) {
+                val label = Folding.fold(title)
+                val unpriced = !hasPrice(label)
+                if (!unpriced || soldOut) {
+                    val offer = parseSingleLine(title, globalUser, soldNotice = unpriced)
+                    if (offer != null) return listOf(offer.copy(
+                        stockStatus = if (soldOut || count?.none { it in '1'..'9' } == true) "Hết hàng" else "Còn hàng",
+                        rawLine = summary.trim().take(200)
+                    ))
+                }
+            }
+        }
         if (knownOnly && restockOnly.containsMatchIn(full) && !full.contains("gia:") &&
             !full.contains("price:") && !full.contains('$') && !full.contains("usd") &&
             !full.contains("vnd") && !Regex("""\d\s*[đ₫]""").containsMatchIn(body)) return emptyList()
@@ -342,6 +371,7 @@ object ShopPriceParser {
         fallbackUser: String?,
         inheritedCategory: String? = null,
         headerPlan: String = "",
+        soldNotice: Boolean = false,
     ): ParsedShopOffer? {
         val folded = Folding.fold(rawLine)
 
@@ -354,7 +384,9 @@ object ShopPriceParser {
         val price: Pair<Long, String>
         var apiCreditUsd: Double? = null
 
-        if (vndPrice != null) {
+        if (soldNotice) {
+            price = 0L to "Không báo giá"
+        } else if (vndPrice != null) {
             price = vndPrice
             val creditVal = parseCreditUsdAmount(folded)
                 ?: if (inheritedCategory?.endsWith("API") == true) parseCreditUsdAmount(headerPlan) else null
@@ -368,11 +400,11 @@ object ShopPriceParser {
             return null
         }
 
-        if (price.first < 1_000L || price.first > 500_000_000L) return null
+        if (!soldNotice && price.first !in 1_000L..500_000_000L) return null
 
         val durationInfo = parseDurationInfo(folded.replace(warranty, "")) ?: parseDurationInfo(headerPlan.replace(warranty, ""))
         val stock = when {
-            outOfStockRe.containsMatchIn(folded) -> "Hết hàng"
+            reportsSoldOut(folded) -> "Hết hàng"
             inStockRe.containsMatchIn(folded) -> "Còn hàng"
             else -> ""
         }
@@ -387,7 +419,9 @@ object ShopPriceParser {
             ?: extractFallbackProductName(rawLine).take(48)
 
         if (baseCategory.length < 2) return null
+        val role = if (baseCategory == "ChatGPT Business") teamRole("$headerPlan $folded") else ""
         val categoryName = when {
+            role.isNotEmpty() -> "$baseCategory · $role"
             sharing.containsMatchIn(folded) || sharing.containsMatchIn(headerPlan) -> "$baseCategory · Dùng chung"
             privatePlan.containsMatchIn(folded) || privatePlan.containsMatchIn(headerPlan) -> "$baseCategory · Cá nhân"
             else -> baseCategory
@@ -426,7 +460,7 @@ object ShopPriceParser {
             unitQty = unitCalc.qty,
             unitLabel = unitCalc.label,
             unitPriceVnd = unitCalc.unitPriceVnd,
-            unitPriceDisplay = "${formatVnd(unitCalc.unitPriceVnd)} / ${unitCalc.label}",
+            unitPriceDisplay = if (soldNotice) "" else "${formatVnd(unitCalc.unitPriceVnd)} / ${unitCalc.label}",
             stockStatus = stock,
             shopUsername = username,
             rawLine = rawLine.take(200),

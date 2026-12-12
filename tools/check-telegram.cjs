@@ -6,6 +6,8 @@ const elems={};class Element {value="";children=[];append(...nodes){this.childre
 const document={getElementById(id){return elems[id]??=new Element()},createElement(){return new Element()}};
 const ctx={document,Option:class extends Element{},assert};vm.createContext(ctx);vm.runInContext(src,ctx);
 const {parse,scan,merge}=ctx;
+assert.equal(parse("Claude Pro 1 tháng 130k còn 0")[0].sold,true);
+assert.notEqual(parse("[ADMIN] ChatGPT TEAM 1M 300k")[0].product,parse("[SLOT] ChatGPT TEAM 1M 100k")[0].product);
 const a=parse("Claude Pro 1 tháng 150k | ChatGPT Plus 3 tháng 240k\nClaude API 10$ credit: 180k\nSpotify 1 năm 240.000₫");
 assert.deepEqual(Array.from(a,r=>r.rate),[150000,80000,18000,20000]);
 assert.equal(parse("Claude Pro: 6$/month")[0].rate,153000);
@@ -38,6 +40,8 @@ add.run(551,2,2,'claude pro','1 month','month',700,105000);
 add.run(552,2,2,'claude pro','1 month','month',700,108000);
 add.run(553,2,2,'claude pro','3 months','month',700,250000);
 add.run(554,3,3,'claude pro','','pack',700,50000);
+db.exec("INSERT INTO messages VALUES(4,'demo_1')");
+add.run(555,2,4,'claude pro','1 month','month',800,1000);
 const ids=()=>db.prepare(sql).all().map(x=>x.id).sort();
 assert.deepEqual(ids(),[550,552,553,554]);
 db.exec('UPDATE conversations SET is_shop=0 WHERE id=3');

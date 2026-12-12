@@ -20,7 +20,7 @@ small{display:block}.best{color:#007458}.sold{opacity:.66}.pill{border-radius:99
 </style>
 <main>
 <header><h1>So giá SaaS</h1><span class="pill">Xử lý trên máy</span></header>
-<p>So giá mới nhất theo từng shop và thời hạn. Giá USD/USDT tạm tính theo 25.500đ. Tồn kho và bảo hành theo nội dung lúc đăng.</p>
+<p>So giá mới nhất theo từng shop và thời hạn. Giá USD/USDT tạm tính theo 25.500đ. Tồn kho chỉ đúng lúc đăng tin. Kiểm tra lại trong shop trước khi mua.</p>
 <section>
 <div class="row"><label class="button">Chọn tệp Telegram JSON<input id="pick" type="file" multiple accept=".json,application/json"></label><button id="reset">Xóa phiên</button></div>
 <details><summary>Cách lấy lịch sử Telegram</summary>
@@ -53,7 +53,7 @@ const products = [
 function rich(t){return Array.isArray(t)?t.map(rich).join(''):typeof t==='string'?t:t?.type==='strikethrough'?'':String(t?.text||'')}
 function alertRow(text){
   const clean=fold(text),lines=text.split(/\r?\n/);
-  const stock=clean.match(/(?:ton kho(?: hien tai)?|kho hien tai|tong con|stock|available|so luong con lai)\s*[:：]\s*([\d,.]+)/);
+  const stock=clean.match(/(?:ton kho(?: hien tai)?|kho(?: hien tai)?|tong con|stock|available|so luong con lai)\s*[:：]\s*(?:con\s*)?([\d,.]+)/);
   const prices=lines.map((l,i)=>[i,l.match(/(?:giá(?: bán)?|price)\s*[:：]\s*(\$\s*[\d.,]+|[\d.,]+\s*(?:đ|₫|vnd|usdt?|k))/i)]).filter(a=>a[1]);
   const button=lines.map(l=>l.match(/^(.+?)\s*[-–—:|]\s*(\d+(?:[.,]\d{1,2})?\s*USDT?)\s*\((?:Kho|Stock):\s*([\d,.]+)\)\s*$/i)).find(Boolean);
   if(!button&&(!stock||prices.length!==1))return null;
@@ -79,6 +79,7 @@ function alertRow(text){
     if(tier)product+=' '+tier[0].toUpperCase();
   }
   if(/\b(?:k[- ]?12|edu|education|student|sinh vien|hoc sinh)\b/.test(f))product+=' · Edu';
+  if(product==='ChatGPT Business')product+=teamRole(f);
   if(product==='Microsoft 365'&&/\b(admin|owner)\b/.test(f))product+=' Admin';
   if(/\b(?:cdk|code|link)\b/.test(f))product+=' · Mã/link';
   if(/\b(?:shared?|dung chung)\b/.test(f))product+=' · Dùng chung';
@@ -94,8 +95,9 @@ function alertRow(text){
       qty=year?n*12:day?n/30:n;plan=n+(year?' năm':day?' ngày':' tháng');unit='tháng';
     }
   }
-  return [{product,price,unit,plan,rate:Math.round(price/qty),sold:!/[1-9]/.test(count)||/het hang|sold out|out of stock/.test(clean),line:title.trim().slice(0,150)+' · '+money+' · Kho '+count}];
+  return [{product,price,unit,plan,rate:Math.round(price/qty),sold:!/[1-9]/.test(count)||/het hang|sold out|out of stock/.test(clean),line:title.trim().slice(0,150)+' · '+money+' · Kho lúc báo '+count}];
 }
+function teamRole(s){return /\b(admin|owner)\b/.test(s)?' · Admin':/\b(slot|member)\b/.test(s)?' · Slot':''}
 function parse(text){
   const alert=alertRow(text);if(alert)return alert;
   let header='', rows=[];
@@ -120,7 +122,7 @@ function parse(text){
       else if(/\/(nam|year)\b/.test(s)){unit='tháng';plan='1 năm';qty=12}
       else if(/vinh vien|lifetime|tron doi/.test(s)){unit=plan='trọn đời'}
       const variant=/\b(shared?|dung chung)\b/.test(s)?' · Dùng chung':/\b(private|dung rieng|ca nhan)\b/.test(s)?' · Cá nhân':'';
-      rows.push({product:header+variant,price,unit,plan,rate:Math.round(price/qty),sold:/het hang|sold out|out of stock|tam het/.test(s),line:raw.trim().slice(0,230)});
+      rows.push({product:header+(header==='ChatGPT Business'?teamRole(s):'')+variant,price,unit,plan,rate:Math.round(price/qty),sold:/het hang|het so luong|sold out|out of stock|tam het|\b(?:con|kho|stock)\s*[:：]?\s*0+\b/.test(s),line:raw.trim().slice(0,230)});
     }
   }
   return rows;
@@ -176,7 +178,7 @@ function render(){
     rows.sort((a,b)=>a.sold-b.sold||a.rate-b.rate||b.ts-a.ts).forEach((r,i)=>{
       const row=el('div','','quote'+(r.sold?' sold':'')),left=el('div'),right=el('div');
       left.append(el('strong',r.name),el('small',new Date(r.ts).toLocaleDateString('vi-VN')+' · '+r.line));
-      right.append(el('strong',(r.sold?'Hết hàng · ':'')+fmt(r.rate)+' / '+r.unit,!i&&!r.sold?'best':''),el('small',r.plan+' · '+fmt(r.price)));
+      right.append(el('strong',(r.sold?'Đã báo hết · ':'Giá đã báo · ')+fmt(r.rate)+' / '+r.unit,!i&&!r.sold?'best':''),el('small',r.plan+' · '+fmt(r.price)));
       row.append(left,right);card.append(row);
     });$('results').append(card);
   }

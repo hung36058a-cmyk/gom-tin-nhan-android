@@ -23,6 +23,7 @@ import com.inboxbrain.app.domain.ParsedShopOffer
 import com.inboxbrain.app.domain.RuleExtractor
 import com.inboxbrain.app.domain.ShopPriceParser
 import com.inboxbrain.app.domain.HistoryShop
+import com.inboxbrain.app.domain.TelegramShopLink
 import com.inboxbrain.app.domain.TaskType
 
 class Repo(private val db: InboxDb) {
@@ -37,9 +38,7 @@ class Repo(private val db: InboxDb) {
         val parsedOffers = if (looksShop) ShopPriceParser.parseOffers(e.body, normTitle, knownOnly = true) else emptyList()
         // Chi tu dong chuyen sang Shop khi thuc su boc duoc >= 1 san pham/gia -> khong bao gio bi an mat tin!
         val pricedShop = looksShop && parsedOffers.isNotEmpty()
-        val detectedUser = ShopPriceParser.extractUsername(e.body)
-            ?: ShopPriceParser.extractUsername(normTitle)
-            ?: ""
+        val detectedUser = ShopPriceParser.extractUsername(normTitle).orEmpty()
 
         db.withTransaction {
             val existingId = dao.findConv(e.pkg, tk)
@@ -63,7 +62,7 @@ class Repo(private val db: InboxDb) {
 
             val conv = dao.getConversation(convId)
             val isShopConv = (conv?.is_shop == true) || autoShop
-            val shopUsername = detectedUser.ifBlank { conv?.shop_username.orEmpty() }
+            val shopUsername = conv?.shop_username.orEmpty().ifBlank { detectedUser }
             if (isShopConv && (conv?.is_shop != true || (detectedUser.isNotBlank() && conv.shop_username.isBlank()))) {
                 dao.updateConvShop(convId, true, shopUsername)
             }
@@ -126,21 +125,23 @@ class Repo(private val db: InboxDb) {
                 Conversation(app_pkg = pkg, thread_key = tk, title = title, title_search = search,
                     last_ts = 0L, is_shop = true)
             )
-            val username = dao.getConversation(convId)?.shop_username.orEmpty()
-            dao.updateConvShop(convId, true, username)
+            val binding = dao.getConversation(convId)?.shop_username.orEmpty()
+                .ifBlank { TelegramShopLink.fromExport(shop.key).orEmpty() }
+            // Keep the peer id on the conversation only, even when every price is a duplicate.
+            dao.updateConvShop(convId, true, binding)
+            val username = TelegramShopLink.username(binding).orEmpty()
             for ((messageId, ts, offer) in shop.quotes) {
                 val key = "$tk:$messageId"
                 val body = listOf(offer.productName, offer.planDuration, offer.rawLine)
                     .filter { it.isNotBlank() }.joinToString(" · ")
-                val hash = Folding.sha256("$key|$body|${offer.priceVnd}|${offer.unitLabel}")
+                val hash = Folding.sha256("$key|$body|${offer.priceVnd}|${offer.unitLabel}|${offer.stockStatus}")
                 val msgId = dao.insertMessage(Message(
                     conv_id = convId, sender = title, body = body, body_search = Folding.fold(body),
                     ts = ts, pkg = pkg, nkey = key, hash = hash, un = 0,
                 ))
                 if (msgId == -1L) continue
                 dao.touchConv(convId, title, search, body.take(160), ts)
-                val source = if (username.isBlank()) offer else offer.copy(shopUsername = username)
-                if (dao.insertShopOffer(toEntity(convId, msgId, pkg, title, username, ts, source)) != -1L) added++
+                if (dao.insertShopOffer(toEntity(convId, msgId, pkg, title, username, ts, offer)) != -1L) added++
             }
         }
         added
@@ -159,7 +160,7 @@ class Repo(private val db: InboxDb) {
         msg_id = msgId,
         pkg = pkg,
         shop_name = shopName,
-        shop_username = (o.shopUsername ?: fallbackUser),
+        shop_username = TelegramShopLink.username(fallbackUser).orEmpty(),
         product_name = o.productName,
         product_key = o.productKey,
         plan_duration = o.planDuration,

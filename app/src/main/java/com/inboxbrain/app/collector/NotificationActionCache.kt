@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import com.inboxbrain.app.domain.TelegramShopLink
 import java.util.concurrent.ConcurrentHashMap
 
 data class CachedNotiAction(
@@ -58,6 +59,31 @@ object NotificationActionCache {
             actionIntent.send(ctx, 0, intent)
             true
         } catch (_: Exception) {
+            false
+        }
+    }
+
+    // A successful dispatch opens a specific chat. Never launch just the app for a shop.
+    fun openShop(ctx: Context, pkg: String, threadKey: String, target: String): Boolean {
+        val link = TelegramShopLink.uri(target)
+        if (link != null) {
+            try {
+                ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)).apply {
+                    setPackage(pkg)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                })
+                return true
+            } catch (_: android.content.ActivityNotFoundException) {
+                // The installed client may not support this URI. Try the original notification.
+            } catch (_: SecurityException) {
+                // Some clients restrict external activities.
+            }
+        }
+        val action = cache[threadKey]?.contentIntent ?: return false
+        return try {
+            action.send()
+            true
+        } catch (_: PendingIntent.CanceledException) {
             false
         }
     }

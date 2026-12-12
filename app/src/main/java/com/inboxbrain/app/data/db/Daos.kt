@@ -74,7 +74,7 @@ interface InboxDao {
     @Query("SELECT COUNT(*) FROM drafts WHERE status = 0")
     fun observePendingDraftCount(): Flow<Int>
 
-    @Query("SELECT COUNT(DISTINCT product_key) FROM shop_offers JOIN conversations ON conversations.id = shop_offers.conv_id WHERE is_shop = 1")
+    @Query("SELECT COUNT(DISTINCT product_key) FROM shop_offers o JOIN conversations c ON c.id = o.conv_id JOIN messages m ON m.id = o.msg_id WHERE c.is_shop = 1 AND m.nkey NOT GLOB 'demo_*'")
     fun observeShopCategoryCount(): Flow<Int>
 
     @Query("SELECT * FROM conversations WHERE app_pkg LIKE '%telegram%' OR app_pkg LIKE '%gram%' OR app_pkg LIKE '%nekox%' ORDER BY last_ts DESC")
@@ -176,9 +176,9 @@ interface InboxDao {
     @Query("""
         SELECT o.*, c.thread_key AS source_key, m.nkey AS source_message FROM shop_offers o
         JOIN conversations c ON c.id = o.conv_id JOIN messages m ON m.id = o.msg_id
-        WHERE c.is_shop = 1 AND NOT EXISTS (
-            SELECT 1 FROM shop_offers newer
-            WHERE newer.conv_id = o.conv_id AND newer.product_key = o.product_key
+        WHERE c.is_shop = 1 AND m.nkey NOT GLOB 'demo_*' AND NOT EXISTS (
+            SELECT 1 FROM shop_offers newer JOIN messages nm ON nm.id = newer.msg_id
+            WHERE nm.nkey NOT GLOB 'demo_*' AND newer.conv_id = o.conv_id AND newer.product_key = o.product_key
             AND newer.plan_duration = o.plan_duration AND newer.unit_label = o.unit_label
             AND (newer.ts > o.ts OR (newer.ts = o.ts AND newer.id > o.id))
         )
