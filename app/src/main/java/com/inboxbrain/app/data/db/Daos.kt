@@ -72,6 +72,9 @@ interface InboxDao {
     @Query("SELECT COUNT(DISTINCT product_key) FROM shop_offers")
     fun observeShopCategoryCount(): Flow<Int>
 
+    @Query("SELECT * FROM conversations WHERE app_pkg LIKE '%telegram%' OR app_pkg LIKE '%gram%' ORDER BY last_ts DESC LIMIT 100")
+    fun observeTelegramConversations(): Flow<List<Conversation>>
+
     @Query("SELECT * FROM conversations WHERE unread_count > 0 AND is_shop = 0 ORDER BY last_ts DESC LIMIT 100")
     suspend fun unreadConversationsSnapshot(): List<Conversation>
 

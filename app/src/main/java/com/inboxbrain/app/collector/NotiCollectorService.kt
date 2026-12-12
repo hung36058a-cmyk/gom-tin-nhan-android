@@ -26,7 +26,7 @@ class NotiCollectorService : NotificationListenerService() {
             } catch (_: Throwable) {}
         }
 
-        // Don sach cac thong bao chua doc tren thanh trang thai Android khi user bam "Danh dau da doc het"
+        // Don sach cac thong bao chua doc tren thanh trang thai Android khi user bam "Doc het"
         // (khong dung vao thong bao he thong, nhac dang phat, USB, bao thuc).
         fun clearUnreadStatusBarNotifications(ctx: Context): Int {
             val svc = instanceRef?.get() ?: return 0
@@ -38,7 +38,7 @@ class NotiCollectorService : NotificationListenerService() {
                     if (pkg == ctx.packageName) continue
                     if (sbn.isOngoing) continue
                     if (AppFilter.isSystemNoise(ctx.packageName, pkg)) continue
-                    if (!Prefs.isAppEnabled(ctx, pkg)) continue
+                    if (sbn.notification.category == Notification.CATEGORY_TRANSPORT) continue
                     try {
                         svc.cancelNotification(sbn.key)
                         cleared++

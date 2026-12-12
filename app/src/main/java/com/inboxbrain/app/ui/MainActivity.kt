@@ -6,11 +6,13 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -39,7 +41,7 @@ import kotlinx.coroutines.withContext
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { MaterialTheme { Root() } }
+        setContent { InboxBrainTheme { Root() } }
     }
 }
 
@@ -116,15 +118,19 @@ fun Root() {
     )
 
     Scaffold(
+        containerColor = BrandColors.Canvas,
         bottomBar = {
-            NavigationBar {
-                tabs.forEachIndexed { i, (iconGlyph, title) ->
-                    NavigationBarItem(
-                        selected = tab == i,
-                        onClick = { tab = i },
-                        icon = { Text(iconGlyph, fontSize = 18.sp) },
-                        label = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    )
+            Column {
+                HorizontalDivider(color = BrandColors.Border)
+                NavigationBar(containerColor = Color.White, tonalElevation = 0.dp) {
+                    tabs.forEachIndexed { i, (iconGlyph, title) ->
+                        NavigationBarItem(
+                            selected = tab == i,
+                            onClick = { tab = i },
+                            icon = { Text(iconGlyph, fontSize = 18.sp) },
+                            label = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        )
+                    }
                 }
             }
         }

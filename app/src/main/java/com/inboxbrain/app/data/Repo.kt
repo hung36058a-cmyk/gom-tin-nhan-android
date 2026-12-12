@@ -370,6 +370,7 @@ class Repo(private val db: InboxDb) {
     fun observeShopCategoryCount() = dao.observeShopCategoryCount()
 
     fun observeShopOffers() = dao.observeShopOffers()
+    fun observeTelegramConversations() = dao.observeTelegramConversations()
 
     suspend fun getConversation(id: Long) = dao.getConversation(id)
     suspend fun recentMessagesInConv(convId: Long, limit: Int = 8) = dao.recentMessagesInConv(convId, limit)

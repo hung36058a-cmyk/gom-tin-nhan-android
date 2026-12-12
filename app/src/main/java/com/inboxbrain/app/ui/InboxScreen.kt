@@ -4,18 +4,24 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.provider.Settings
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -100,17 +106,12 @@ private fun InboxReady(
     val openTasks by Graph.repo.observeOpenTasks().collectAsState(initial = emptyList<TaskItem>())
     var results by remember { mutableStateOf<List<Message>>(emptyList()) }
 
-    var searching by remember { mutableStateOf(false) }
-
     LaunchedEffect(q) {
         if (q.isBlank()) {
             results = emptyList()
-            searching = false
         } else {
-            searching = true
             delay(180)
             results = Graph.repo.search(q)
-            searching = false
         }
     }
 
@@ -119,48 +120,90 @@ private fun InboxReady(
         DigestBuilder.build(unread, openTasks) { pkg -> Graph.appName(pkg) }
     }
 
-    val appPkgs = remember(convs) {
-        convs.map { it.c.app_pkg }.distinct()
-    }
-
+    val appPkgs = remember(convs) { convs.map { it.c.app_pkg }.distinct() }
     val visibleConvs = remember(convs, selectedPkg) {
         if (selectedPkg == null) convs else convs.filter { it.c.app_pkg == selectedPkg }
     }
 
+    val doMarkAllRead: () -> Unit = {
+        scope.launch {
+            Graph.repo.markAllRead()
+            val clearedNoti = NotiCollectorService.clearUnreadStatusBarNotifications(ctx)
+            digestExpanded = false
+            readAllFeedback = if (clearedNoti > 0) {
+                "✓ Đã đọc hết & dọn $clearedNoti thông báo trên thanh trạng thái."
+            } else {
+                "✓ Đã đánh dấu đọc hết toàn bộ tin nhắn."
+            }
+        }
+    }
+
     Column(Modifier.fillMaxSize()) {
+        // Thanh tieu de gon + nut "✓ Doc het" 1 cham ngay goc tren phai
+        Row(
+            Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "Hộp thư",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    if (digest.totalUnreadMessages > 0) "${digest.totalUnreadMessages} tin chưa đọc"
+                    else "Tất cả đã đọc",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (digest.totalUnreadMessages > 0) BrandColors.Primary else BrandColors.Muted,
+                )
+            }
+            FilledTonalButton(
+                onClick = doMarkAllRead,
+                shape = RoundedCornerShape(20.dp),
+            ) { Text("✓ Đọc hết") }
+        }
+
         if (!granted) {
-            Card(
+            Surface(
                 modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                shape = RoundedCornerShape(14.dp),
+                color = BrandColors.DangerSoft,
+                border = BorderStroke(1.dp, Color(0xFFFECACA)),
             ) {
                 Row(
-                    Modifier.fillMaxWidth().padding(10.dp),
+                    Modifier.fillMaxWidth().padding(12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         "Chưa bật quyền Đọc thông báo nên chưa gom được tin mới.",
                         style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFF991B1B),
                         modifier = Modifier.weight(1f),
                     )
+                    Spacer(Modifier.width(8.dp))
                     Button(onClick = {
                         ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                     }) { Text("Bật ngay") }
                 }
             }
         } else if (!diag.listenerConnected) {
-            Card(
+            Surface(
                 modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+                shape = RoundedCornerShape(14.dp),
+                color = BrandColors.AmberSoft,
+                border = BorderStroke(1.dp, Color(0xFFFDE68A)),
             ) {
                 Row(
-                    Modifier.fillMaxWidth().padding(10.dp),
+                    Modifier.fillMaxWidth().padding(12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        "Dịch vụ đọc thông báo chưa kết nối (thường gặp trên One UI sau khi cài lại).",
+                        "Dịch vụ đọc thông báo chưa kết nối trên One UI.",
                         style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFF78350F),
                         modifier = Modifier.weight(1f),
                     )
                     FilledTonalButton(onClick = {
@@ -170,7 +213,6 @@ private fun InboxReady(
             }
         }
 
-        // The Tom tat hom nay (co the mo rong/thu gon)
         DigestCard(
             digest = digest,
             expanded = digestExpanded,
@@ -181,27 +223,22 @@ private fun InboxReady(
             },
             onOpenTasks = onOpenTasks,
             onOpenConv = onOpenConv,
-            onMarkAllRead = {
-                scope.launch {
-                    Graph.repo.markAllRead()
-                    val clearedNoti = NotiCollectorService.clearUnreadStatusBarNotifications(ctx)
-                    digestExpanded = false
-                    readAllFeedback = if (clearedNoti > 0) {
-                        "✓ Đã đánh dấu đọc hết & dọn $clearedNoti thông báo trên thanh trạng thái."
-                    } else {
-                        "✓ Đã đánh dấu đã đọc hết toàn bộ tin nhắn."
-                    }
-                }
-            },
+            onMarkAllRead = doMarkAllRead,
         )
 
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(10.dp))
 
         OutlinedTextField(
             value = q,
             onValueChange = { q = it },
             modifier = Modifier.fillMaxWidth(),
-            label = { Text("Tìm xuyên app (không cần dấu)") },
+            shape = RoundedCornerShape(14.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = Color.White,
+                unfocusedContainerColor = Color.White,
+                unfocusedBorderColor = BrandColors.Border,
+            ),
+            placeholder = { Text("Tìm xuyên app (không cần dấu)...") },
             singleLine = true,
             trailingIcon = {
                 if (q.isNotEmpty()) {
@@ -210,9 +247,8 @@ private fun InboxReady(
             },
         )
 
-        // Chip loc theo app khi khong tim kiem
         if (q.isBlank() && appPkgs.size > 1) {
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(8.dp))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 item {
                     FilterChip(
@@ -232,22 +268,25 @@ private fun InboxReady(
             }
         }
 
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(8.dp))
 
         if (q.isBlank()) {
             if (visibleConvs.isEmpty()) {
                 Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                     Text(
-                        "Chưa có tin nhắn nào. Khi có thông báo mới từ Zalo, Messenger, Gmail, SMS... app sẽ tự gom vào đây.",
+                        "Chưa có tin nhắn nào.\nKhi có thông báo mới từ Zalo, Messenger, Telegram, Gmail, SMS... app sẽ tự gom vào đây.",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = BrandColors.Muted,
                     )
                 }
             } else {
-                LazyColumn(Modifier.fillMaxSize()) {
+                LazyColumn(
+                    Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(bottom = 12.dp),
+                ) {
                     items(visibleConvs, key = { it.c.id }) { r ->
-                        ConversationItem(row = r, onClick = { onOpenConv(r.c.id) })
-                        HorizontalDivider()
+                        ConversationCard(row = r, onClick = { onOpenConv(r.c.id) })
                     }
                 }
             }
@@ -257,39 +296,45 @@ private fun InboxReady(
                     Text(
                         "Không tìm thấy tin nhắn nào khớp \"$q\"",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = BrandColors.Muted,
                     )
                 }
             } else {
-                LazyColumn(Modifier.fillMaxSize()) {
+                LazyColumn(
+                    Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(bottom = 12.dp),
+                ) {
                     items(results, key = { it.id }) { m ->
-                        Column(
-                            Modifier
-                                .fillMaxWidth()
-                                .clickable { onOpenConv(m.conv_id) }
-                                .padding(vertical = 8.dp)
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().clickable { onOpenConv(m.conv_id) },
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color.White,
+                            border = BorderStroke(1.dp, BrandColors.Border),
                         ) {
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Text(
-                                    "${Graph.appName(m.pkg)} · ${m.sender.orEmpty()}",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    modifier = Modifier.weight(1f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    TimeFormat.fullTime(m.ts),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
+                            Column(Modifier.padding(12.dp)) {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        "${Graph.appName(m.pkg)} · ${m.sender.orEmpty()}",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        TimeFormat.fullTime(m.ts),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = BrandColors.Muted,
+                                    )
+                                }
+                                Spacer(Modifier.height(4.dp))
+                                Text(m.body, style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
                             }
-                            Spacer(Modifier.height(2.dp))
-                            Text(m.body, maxLines = 3, overflow = TextOverflow.Ellipsis)
                         }
-                        HorizontalDivider()
                     }
                 }
             }
@@ -307,40 +352,45 @@ private fun DigestCard(
     onOpenConv: (Long) -> Unit,
     onMarkAllRead: () -> Unit,
 ) {
-    ElevatedCard(
+    Surface(
         modifier = Modifier.fillMaxWidth().clickable { onToggle() },
+        shape = RoundedCornerShape(16.dp),
+        color = Color.White,
+        border = BorderStroke(1.dp, BrandColors.Border),
     ) {
-        Column(Modifier.padding(12.dp)) {
+        Column(Modifier.padding(14.dp)) {
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    "Tóm tắt hôm nay",
+                    "📋 Tóm tắt hôm nay",
                     style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Bold,
                 )
                 Text(
                     if (expanded) "Thu gọn ▲" else "Chi tiết ▼",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = BrandColors.Primary,
+                    fontWeight = FontWeight.Medium,
                 )
             }
             Spacer(Modifier.height(4.dp))
-            Text(digest.headline, style = MaterialTheme.typography.bodySmall)
+            Text(digest.headline, style = MaterialTheme.typography.bodySmall, color = BrandColors.Muted)
             if (!feedback.isNullOrBlank()) {
                 Spacer(Modifier.height(4.dp))
                 Text(
                     feedback,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = BrandColors.Emerald,
+                    fontWeight = FontWeight.SemiBold,
                 )
             }
 
             if (expanded) {
                 Spacer(Modifier.height(8.dp))
-                HorizontalDivider()
+                HorizontalDivider(color = BrandColors.Border)
                 Spacer(Modifier.height(8.dp))
 
                 if (digest.actionTasks.isNotEmpty()) {
@@ -393,7 +443,7 @@ private fun DigestCard(
                     }
                     if (digest.totalUnreadMessages > 0) {
                         TextButton(onClick = onMarkAllRead) {
-                            Text("Đánh dấu đã đọc hết")
+                            Text("✓ Đọc hết")
                         }
                     }
                 }
@@ -402,59 +452,105 @@ private fun DigestCard(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ConversationItem(row: ConvRow, onClick: () -> Unit) {
+private fun ConversationCard(row: ConvRow, onClick: () -> Unit) {
     val isUnread = row.c.unread_count > 0
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(vertical = 10.dp)
+    val appLabel = Graph.appName(row.c.app_pkg)
+    val avatarColor = BrandColors.appAvatarColor(row.c.app_pkg)
+    val avatarLetter = appLabel.firstOrNull()?.uppercase() ?: "?"
+
+    Surface(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+        shape = RoundedCornerShape(14.dp),
+        color = Color.White,
+        border = BorderStroke(
+            width = if (isUnread) 1.2.dp else 1.dp,
+            color = if (isUnread) Color(0xFFBFDBFE) else BrandColors.Border,
+        ),
     ) {
         Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            Modifier.fillMaxWidth().padding(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                "${Graph.appName(row.c.app_pkg)} · ${row.c.title}",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = if (isUnread) FontWeight.Bold else FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(
-                TimeFormat.shortTime(row.c.last_ts),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Spacer(Modifier.height(3.dp))
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                row.preview.orEmpty(),
-                style = MaterialTheme.typography.bodySmall,
-                color = if (isUnread) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            if (row.open_tasks > 0) {
-                Spacer(Modifier.width(6.dp))
-                SuggestionChip(
-                    onClick = onClick,
-                    label = { Text("${row.open_tasks} việc", fontSize = 11.sp) },
-                )
+            Box(
+                modifier = Modifier.size(40.dp).clip(CircleShape).background(avatarColor),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(avatarLetter, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
             }
-            if (isUnread) {
-                Spacer(Modifier.width(6.dp))
-                Badge { Text(row.c.unread_count.toString()) }
+
+            Spacer(Modifier.width(12.dp))
+
+            Column(Modifier.weight(1f)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        row.c.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = if (isUnread) FontWeight.Bold else FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        TimeFormat.shortTime(row.c.last_ts),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isUnread) BrandColors.Primary else BrandColors.Muted,
+                    )
+                }
+
+                Spacer(Modifier.height(2.dp))
+
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "$appLabel · ${row.preview.orEmpty()}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (isUnread) BrandColors.Ink else BrandColors.Muted,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (row.open_tasks > 0) {
+                        Spacer(Modifier.width(6.dp))
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = BrandColors.AmberSoft,
+                        ) {
+                            Text(
+                                "${row.open_tasks} việc",
+                                fontSize = 11.sp,
+                                color = BrandColors.Amber,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+                    if (isUnread) {
+                        Spacer(Modifier.width(6.dp))
+                        Box(
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = 22.dp, minHeight = 22.dp)
+                                .clip(CircleShape)
+                                .background(BrandColors.Danger),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                row.c.unread_count.toString(),
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 5.dp),
+                            )
+                        }
+                    }
+                }
             }
         }
     }

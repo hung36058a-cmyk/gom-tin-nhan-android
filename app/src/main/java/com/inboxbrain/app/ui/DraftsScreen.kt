@@ -3,13 +3,16 @@ package com.inboxbrain.app.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -37,9 +40,9 @@ private fun DraftsReady(onOpenConv: (Long) -> Unit) {
 
     Column(Modifier.fillMaxSize()) {
         Text(
-            "Hàng chờ duyệt nháp ($pendingCount)",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
+            "Hàng chờ duyệt ($pendingCount)",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
         )
         Text(
             "AI chỉ soạn nháp sẵn, KHÔNG bao giờ tự gửi. Bạn xem sửa rồi bấm \"Duyệt & Gửi\" mới gửi đi.",
@@ -127,8 +130,13 @@ private fun DraftCard(
     val isPending = draft.status == 0
     val hasQuick = remember(draft.thread_key) { NotificationActionCache.hasQuickReply(draft.thread_key) }
 
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = Color.White,
+        border = BorderStroke(1.dp, BrandColors.Border),
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,

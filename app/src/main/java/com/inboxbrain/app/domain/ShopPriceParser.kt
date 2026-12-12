@@ -150,39 +150,66 @@ object ShopPriceParser {
 
     fun parseOffers(body: String, convTitle: String = ""): List<ParsedShopOffer> {
         val globalUser = extractUsername(body) ?: extractUsername(convTitle)
-        val lines = body.lines().map { it.trim() }.filter { it.length >= 4 }
+        val lines = body.lines().map { it.trim() }.filter { it.length >= 3 }
         val results = mutableListOf<ParsedShopOffer>()
 
+        // Theo doi tieu de san pham o dong truoc (vd dong 1: "🎵 SPOTIFY PREMIUM", dong 2: "1 thang - 30k")
+        var currentHeaderCategory: String? = detectCategoryInText(convTitle)
+
         for (line in lines) {
-            val offer = parseSingleLine(line, globalUser)
+            val foldedLine = Folding.fold(line)
+            val lineCat = detectCategoryInText(line)
+            val hasPrice = parseVndPrice(foldedLine) != null || parseUsdPrice(foldedLine) != null
+
+            if (lineCat != null && !hasPrice) {
+                currentHeaderCategory = lineCat
+                continue
+            }
+            if (lineCat != null && hasPrice) {
+                currentHeaderCategory = lineCat
+            }
+
+            val offer = parseSingleLine(line, globalUser, currentHeaderCategory)
             if (offer != null) {
                 results += offer
-                if (results.size >= 12) break
+                if (results.size >= 15) break
             }
         }
 
         if (results.isEmpty()) {
-            val single = parseSingleLine(lines.joinToString(" · "), globalUser)
+            val single = parseSingleLine(lines.joinToString(" · "), globalUser, currentHeaderCategory)
             if (single != null) results += single
         }
 
         return results.distinctBy { "${it.productKey}|${it.priceVnd}|${it.unitPriceVnd}" }
     }
 
-    private fun parseSingleLine(rawLine: String, fallbackUser: String?): ParsedShopOffer? {
+    private fun detectCategoryInText(raw: String): String? {
+        if (raw.isBlank()) return null
+        val folded = Folding.fold(raw)
+        return categoryRules.firstNotNullOfOrNull { (re, label) ->
+            if (re.containsMatchIn(folded)) label else null
+        }
+    }
+
+    private fun parseSingleLine(
+        rawLine: String,
+        fallbackUser: String?,
+        inheritedCategory: String? = null,
+    ): ParsedShopOffer? {
         val folded = Folding.fold(rawLine)
 
         // 1) Phan biet gia ban VND vs dung luong credit USD (vd: "Claude API 10$ credit - 180k")
         val vndPrice = parseVndPrice(folded)
         val usdPrice = parseUsdPrice(folded)
-        val isApiLine = folded.contains("api") || folded.contains("credit") || folded.contains("balance")
+        val isApiLine = folded.contains("api") || folded.contains("credit") || folded.contains("balance") ||
+            (inheritedCategory?.contains("API", ignoreCase = true) == true)
 
         val price: Pair<Long, String>
         var apiCreditUsd: Double? = null
 
         if (vndPrice != null) {
             price = vndPrice
-            // Neu co ca gia VND lan so USD (vd "10$ credit - 180k") -> so USD la dung luong credit!
             val creditVal = parseCreditUsdAmount(folded)
             if (creditVal != null && creditVal > 0.0 && (isApiLine || folded.contains("credit") || folded.contains("$"))) {
                 apiCreditUsd = creditVal
@@ -203,10 +230,13 @@ object ShopPriceParser {
         }
         val username = extractUsername(rawLine) ?: fallbackUser
 
-        // 2) Chuan hoa ten danh muc san pham (Spotify, Claude API, ChatGPT Plus...)
-        val categoryName = categoryRules.firstNotNullOfOrNull { (re, label) ->
+        // 2) Chuan hoa ten danh muc san pham: uu tien khop tren dong -> thua ke tu tieu de -> text sach
+        val directCat = categoryRules.firstNotNullOfOrNull { (re, label) ->
             if (re.containsMatchIn(folded)) label else null
-        } ?: extractFallbackProductName(rawLine).take(48)
+        }
+        val categoryName = directCat
+            ?: inheritedCategory
+            ?: extractFallbackProductName(rawLine).take(48)
 
         if (categoryName.length < 2) return null
 

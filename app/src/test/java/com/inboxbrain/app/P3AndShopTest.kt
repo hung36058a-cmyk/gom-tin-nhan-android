@@ -62,6 +62,25 @@ class P3AndShopTest {
     }
 
     @Test
+    fun shopPriceParserInheritsProductHeaderAcrossMultiLineBotMessages() {
+        val multiLineBot = """
+            🎵 SPOTIFY PREMIUM CHÍNH CHỦ
+            Gói 1 tháng - 30k (còn hàng)
+            Gói 1 năm - 220k (còn hàng)
+            🤖 CLAUDE API CREDIT
+            10$ credit - 175k
+        """.trimIndent()
+        val parsed = ShopPriceParser.parseOffers(multiLineBot, "Bot Shop Giá Rẻ")
+        val spotify = parsed.filter { it.productName == "Spotify" }.sortedBy { it.unitPriceVnd }
+        assertEquals(2, spotify.size)
+        assertEquals(18_333L, spotify[0].unitPriceVnd)
+        assertEquals(30_000L, spotify[1].unitPriceVnd)
+
+        val claude = parsed.first { it.productName == "Claude API" }
+        assertEquals(17_500L, claude.unitPriceVnd)
+    }
+
+    @Test
     fun promptBuilderRespectsReplyStyleAndZhBeta() {
         val sample = listOf(
             Message(
