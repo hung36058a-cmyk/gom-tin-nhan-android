@@ -391,7 +391,7 @@ private fun ShopCategoryDetail(
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        "App chỉ bắt được thông báo MỚI kể từ khi bật quyền (Android không cho đọc ngược lịch sử cũ trong Telegram). Khi bot/shop Telegram nhắn tin mới có \"${category.displayName}\" kèm giá, danh sách shop rẻ nhất sẽ tự hiện ở đây.",
+                        "App chỉ bắt được thông báo MỚI kể từ khi bật quyền (Android không cho đọc ngược lịch sử cũ trong Telegram). Mẹo: hãy Bỏ tắt tiếng (Unmute) các bot shop trong Telegram rồi đặt Âm thanh = Không (None) — điện thoại vẫn im lặng mà app vẫn gom đủ 100% báo giá!",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

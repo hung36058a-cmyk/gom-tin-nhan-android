@@ -12,8 +12,8 @@ android {
         applicationId = "com.inboxbrain.app"
         minSdk = 30
         targetSdk = 34
-        versionCode = 6
-        versionName = "0.3.3"
+        versionCode = 7
+        versionName = "0.3.4"
     }
 
     signingConfigs {
@@ -30,8 +30,10 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            // Khong minify de tranh gay SQLCipher/MediaPipe JNI, nhung tat debuggable
+            // de Android bat bien dich ART/Compose AOT muot gap 3-5 lan ban debug!
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
     compileOptions {

@@ -39,7 +39,7 @@ interface InboxDao {
     @Query("UPDATE conversations SET unread_count = 0 WHERE id = :id")
     suspend fun markConvRead(id: Long)
 
-    @Query("UPDATE conversations SET unread_count = 0 WHERE is_shop = 0")
+    @Query("UPDATE conversations SET unread_count = 0")
     suspend fun markAllRead()
 
     @Query(

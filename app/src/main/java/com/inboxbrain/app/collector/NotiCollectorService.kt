@@ -10,19 +10,47 @@ import com.inboxbrain.app.core.Folding
 import com.inboxbrain.app.core.Graph
 import com.inboxbrain.app.core.NotiDiag
 import com.inboxbrain.app.core.Prefs
+import com.inboxbrain.app.domain.ShopPriceParser
 import kotlinx.coroutines.launch
+import java.lang.ref.WeakReference
 
 class NotiCollectorService : NotificationListenerService() {
 
     companion object {
+        @Volatile
+        private var instanceRef: WeakReference<NotiCollectorService>? = null
+
         fun tryRequestRebind(ctx: Context) {
             try {
                 requestRebind(ComponentName(ctx, NotiCollectorService::class.java))
             } catch (_: Throwable) {}
         }
+
+        // Don sach cac thong bao chua doc tren thanh trang thai Android khi user bam "Danh dau da doc het"
+        // (khong dung vao thong bao he thong, nhac dang phat, USB, bao thuc).
+        fun clearUnreadStatusBarNotifications(ctx: Context): Int {
+            val svc = instanceRef?.get() ?: return 0
+            var cleared = 0
+            try {
+                val active = svc.activeNotifications ?: return 0
+                for (sbn in active) {
+                    val pkg = sbn.packageName
+                    if (pkg == ctx.packageName) continue
+                    if (sbn.isOngoing) continue
+                    if (AppFilter.isSystemNoise(ctx.packageName, pkg)) continue
+                    if (!Prefs.isAppEnabled(ctx, pkg)) continue
+                    try {
+                        svc.cancelNotification(sbn.key)
+                        cleared++
+                    } catch (_: Throwable) {}
+                }
+            } catch (_: Throwable) {}
+            return cleared
+        }
     }
 
     override fun onListenerConnected() {
+        instanceRef = WeakReference(this)
         val active = try { activeNotifications?.toList().orEmpty() } catch (_: Exception) { emptyList() }
         NotiDiag.onConnected(active.size)
         // backfill: dedupe bang hash chan trung
@@ -30,11 +58,18 @@ class NotiCollectorService : NotificationListenerService() {
     }
 
     override fun onListenerDisconnected() {
+        instanceRef = null
         NotiDiag.onDisconnected()
         requestRebind(ComponentName(this, NotiCollectorService::class.java))
     }
 
+    override fun onDestroy() {
+        if (instanceRef?.get() === this) instanceRef = null
+        super.onDestroy()
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification) {
+        instanceRef = WeakReference(this)
         NotiDiag.onRawReceived()
         handle(sbn)
     }
@@ -44,7 +79,10 @@ class NotiCollectorService : NotificationListenerService() {
         if (pkg == packageName) return
         if (AppFilter.isSystemNoise(packageName, pkg)) return
         if (sbn.isOngoing) return
-        if (sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
+
+        val isGroupSummary = (sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0
+        val isTele = ShopPriceParser.isTelegram(pkg)
+        if (isGroupSummary && !isTele) return
 
         val postTime = sbn.postTime
         val enabled = Prefs.isAppEnabled(this, pkg)
@@ -67,7 +105,7 @@ class NotiCollectorService : NotificationListenerService() {
             return
         }
         if (items.isEmpty()) {
-            NotiDiag.logEvent("⊘ $pkg không có chữ để gom")
+            if (!isGroupSummary) NotiDiag.logEvent("⊘ $pkg không có chữ để gom")
             return
         }
 
@@ -85,7 +123,9 @@ class NotiCollectorService : NotificationListenerService() {
                 Graph.warmUp()
                 Graph.repo.recordSeenApp(pkg, appLabel, postTime)
                 for (e in items) {
-                    val h = Folding.sha256(e.pkg + "|" + sbn.key + "|" + e.body)
+                    // Dedupe theo (pkg + tieu de da chuan hoa + noi dung) -> tranh trung giua thong bao con va summary
+                    val normTitle = ThreadNormalizer.normalizeTitle(e.title, e.pkg)
+                    val h = Folding.sha256("${e.pkg}|${Folding.fold(normTitle)}|${e.body}")
                     Graph.repo.ingest(e, sbn.key, 0L, h)
                 }
                 val titlePreview = items.first().title.orEmpty().take(28)

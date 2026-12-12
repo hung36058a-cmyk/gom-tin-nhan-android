@@ -94,6 +94,7 @@ private fun InboxReady(
     var q by remember { mutableStateOf("") }
     var selectedPkg by remember { mutableStateOf<String?>(null) }
     var digestExpanded by remember { mutableStateOf(false) }
+    var readAllFeedback by remember { mutableStateOf<String?>(null) }
 
     val convs by Graph.repo.observeConversations().collectAsState(initial = emptyList<ConvRow>())
     val openTasks by Graph.repo.observeOpenTasks().collectAsState(initial = emptyList<TaskItem>())
@@ -173,10 +174,25 @@ private fun InboxReady(
         DigestCard(
             digest = digest,
             expanded = digestExpanded,
-            onToggle = { digestExpanded = !digestExpanded },
+            feedback = readAllFeedback,
+            onToggle = {
+                digestExpanded = !digestExpanded
+                readAllFeedback = null
+            },
             onOpenTasks = onOpenTasks,
             onOpenConv = onOpenConv,
-            onMarkAllRead = { scope.launch { Graph.repo.markAllRead() } },
+            onMarkAllRead = {
+                scope.launch {
+                    Graph.repo.markAllRead()
+                    val clearedNoti = NotiCollectorService.clearUnreadStatusBarNotifications(ctx)
+                    digestExpanded = false
+                    readAllFeedback = if (clearedNoti > 0) {
+                        "✓ Đã đánh dấu đọc hết & dọn $clearedNoti thông báo trên thanh trạng thái."
+                    } else {
+                        "✓ Đã đánh dấu đã đọc hết toàn bộ tin nhắn."
+                    }
+                }
+            },
         )
 
         Spacer(Modifier.height(8.dp))
@@ -285,6 +301,7 @@ private fun InboxReady(
 private fun DigestCard(
     digest: DigestSummary,
     expanded: Boolean,
+    feedback: String?,
     onToggle: () -> Unit,
     onOpenTasks: () -> Unit,
     onOpenConv: (Long) -> Unit,
@@ -312,6 +329,14 @@ private fun DigestCard(
             }
             Spacer(Modifier.height(4.dp))
             Text(digest.headline, style = MaterialTheme.typography.bodySmall)
+            if (!feedback.isNullOrBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    feedback,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
 
             if (expanded) {
                 Spacer(Modifier.height(8.dp))

@@ -33,8 +33,8 @@ jobs:
       - name: Run unit tests
         run: gradle testDebugUnitTest --no-daemon
 
-      - name: Build debug APK
-        run: gradle assembleDebug --no-daemon
+      - name: Build release APK (AOT smooth, fixed keystore)
+        run: gradle assembleRelease --no-daemon
 
       - name: Verify fixed APK signing certificate
         env:
@@ -42,7 +42,7 @@ jobs:
         run: |
           if [ -n "$DEBUG_KEYSTORE_B64" ]; then
             APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
-            CERT_OUT=$("$APKSIGNER" verify --print-certs app/build/outputs/apk/debug/app-debug.apk)
+            CERT_OUT=$("$APKSIGNER" verify --print-certs app/build/outputs/apk/release/app-release.apk)
             echo "$CERT_OUT"
             echo "$CERT_OUT" | grep -qi "3ab2439365ca20cba946da7aafd7ee8d84d54afe722024c12273480356cc62e6"
           fi
@@ -51,4 +51,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Gom-tin-nhan-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: app/build/outputs/apk/release/app-release.apk

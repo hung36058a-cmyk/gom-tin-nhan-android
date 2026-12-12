@@ -4,6 +4,7 @@ import android.app.Notification
 import android.app.Person
 import android.service.notification.StatusBarNotification
 import com.inboxbrain.app.core.AppFilter
+import com.inboxbrain.app.domain.ShopPriceParser
 
 data class Extracted(
     val pkg: String,
@@ -28,13 +29,28 @@ object Extractor {
         if (AppFilter.isSystemNoise(selfPkg, pkg)) return emptyList()
         if (sbn.isOngoing) return emptyList()
         val n = sbn.notification
-        if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return emptyList()
         val ex = n.extras ?: return emptyList()
 
-        // 1) MessagingStyle: doc tung Message tu EXTRA_MESSAGES
-        val msgs = ex.getParcelableArray(Notification.EXTRA_MESSAGES)
-            ?.mapNotNull { it as? Notification.MessagingStyle.Message }
-            .orEmpty()
+        val isGroupSummary = (n.flags and Notification.FLAG_GROUP_SUMMARY) != 0
+        val isTele = ShopPriceParser.isTelegram(pkg)
+        // Bo qua thong bao gom nhom rong; rieng Telegram neu summary co EXTRA_TEXT_LINES thi van doc tung dong!
+        if (isGroupSummary && (!isTele || ex.getCharSequenceArray(Notification.EXTRA_TEXT_LINES).isNullOrEmpty())) {
+            return emptyList()
+        }
+
+        // 1) MessagingStyle: dung API chinh chu getMessagesFromBundleArray (API 28+)
+        //    Truoc day ep kieu truc tiep as? MessagingStyle.Message luon tra rong vi Android dong goi Bundle[]!
+        val rawMsgBundles = ex.getParcelableArray(Notification.EXTRA_MESSAGES)
+        val msgs = if (!rawMsgBundles.isNullOrEmpty()) {
+            try {
+                Notification.MessagingStyle.Message.getMessagesFromBundleArray(rawMsgBundles)
+            } catch (_: Throwable) {
+                emptyList()
+            }
+        } else {
+            emptyList()
+        }
+
         if (msgs.isNotEmpty()) {
             val user = try {
                 ex.getParcelable<Person>(Notification.EXTRA_MESSAGING_PERSON)
@@ -43,7 +59,7 @@ object Extractor {
                 ?: ex.getCharSequence(Notification.EXTRA_TITLE)?.toString()
                 ?: msgs.first().senderPerson?.name?.toString()
             val normTitle = ThreadNormalizer.normalizeTitle(rawConvTitle, pkg)
-            return msgs.mapNotNull { m ->
+            val extracted = msgs.mapNotNull { m ->
                 val text = m.text?.toString()?.trim().orEmpty()
                 if (text.isBlank()) return@mapNotNull null
                 val sender = m.senderPerson?.name?.toString()?.trim()
@@ -60,22 +76,29 @@ object Extractor {
                     collapsed = false,
                 )
             }
+            if (extracted.isNotEmpty()) return extracted
         }
 
-        // 2) InboxStyle nhieu dong (Gmail, mot so app mail/SMS)
+        // 2) InboxStyle nhieu dong (Gmail, Telegram gom nhieu bot/chat)
         val rawTitle = ex.getCharSequence(Notification.EXTRA_TITLE)?.toString()
         val normTitle = ThreadNormalizer.normalizeTitle(rawTitle, pkg)
         val lines = ex.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
         if (!lines.isNullOrEmpty()) {
-            return lines.mapNotNull { line ->
+            val out = lines.mapNotNull { line ->
                 val text = line?.toString()?.trim().orEmpty()
                 if (text.isBlank()) return@mapNotNull null
                 val split = ThreadNormalizer.splitInlineSender(normTitle, normTitle, text)
+                // Neu la Telegram summary ("Shop A: Spotify 35k"), dung ten Shop lam title hoi thoai rieng!
+                val lineTitle = if (isGroupSummary && isTele && !split.sender.isNullOrBlank()) {
+                    ThreadNormalizer.normalizeTitle(split.sender, pkg)
+                } else {
+                    normTitle
+                }
                 val isOut = knownSelfName.isNotBlank() &&
                     split.sender != null && split.sender.equals(knownSelfName, ignoreCase = true)
                 Extracted(
                     pkg = pkg,
-                    title = normTitle,
+                    title = lineTitle,
                     sender = split.sender,
                     body = split.body,
                     ts = sbn.postTime,
@@ -83,9 +106,10 @@ object Extractor {
                     collapsed = collapsedRe.containsMatchIn(split.body),
                 )
             }
+            if (out.isNotEmpty()) return out
         }
 
-        // 3) TEXT/BIG_TEXT thong thuong (Zalo, LINE, SMS...)
+        // 3) TEXT/BIG_TEXT thong thuong (Zalo, LINE, SMS, Telegram don...)
         val rawBody = ex.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
             ?: ex.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
         if (rawBody.isBlank()) return emptyList()
