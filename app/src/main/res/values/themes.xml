@@ -1,3 +1,7 @@
 <resources>
-    <style name="Theme.InboxBrain" parent="android:Theme.Material.Light.NoActionBar" />
+    <style name="Theme.InboxBrain" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:statusBarColor">#FFFBFE</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:navigationBarColor">#F3EDF7</item>
+    </style>
 </resources>

@@ -139,28 +139,10 @@ fun SettingsScreen(granted: Boolean, onCheck: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(10.dp),
         contentPadding = PaddingValues(bottom = 16.dp),
     ) {
-        if (!granted) {
-            item {
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
-                    Column(Modifier.padding(12.dp)) {
-                        Text("Chưa có quyền đọc thông báo", style = MaterialTheme.typography.titleSmall)
-                        Text("Không có quyền này app không gom được tin.", style = MaterialTheme.typography.bodySmall)
-                        Spacer(Modifier.height(6.dp))
-                        Row {
-                            Button(onClick = {
-                                ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-                            }) { Text("Mở cài đặt") }
-                            Spacer(Modifier.width(8.dp))
-                            TextButton(onClick = onCheck) { Text("Kiểm tra lại") }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Chan doan bat thong bao truc tiep (thay ngay ly do neu chua nhan tin moi!)
+        // Gop lam 1 the duy nhat rong het man hinh: Trang thai bat thong bao + meo One UI Android 13
         item {
             Card(
+                modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(
                     containerColor = if (granted && diag.listenerConnected) {
                         MaterialTheme.colorScheme.primaryContainer
@@ -176,7 +158,7 @@ fun SettingsScreen(granted: Boolean, onCheck: () -> Unit) {
                         fontWeight = FontWeight.SemiBold,
                     )
                     val connLine = when {
-                        !granted -> "✕ Chưa cấp quyền Đọc thông báo trong Android."
+                        !granted -> "✕ Chưa cấp quyền Đọc thông báo nên app chưa gom được tin mới. Nếu Samsung báo \"Cài đặt bị hạn chế\", hãy mở Thông tin ứng dụng → dấu ⋮ góc trên → Cho phép cài đặt bị hạn chế."
                         diag.listenerConnected -> "✓ Dịch vụ ĐANG KẾT NỐI · Đã nhận ${diag.rawReceived} thông báo thô · Đã lưu ${diag.savedCount} tin."
                         else -> "⚠ Đã có quyền nhưng One UI chưa kích hoạt dịch vụ — bấm \"Kết nối lại\" hoặc tắt rồi bật lại quyền trong Cài đặt Android."
                     }
@@ -185,7 +167,7 @@ fun SettingsScreen(granted: Boolean, onCheck: () -> Unit) {
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Button(onClick = {
                             ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-                        }) { Text("Quyền thông báo") }
+                        }) { Text(if (granted) "Quyền thông báo" else "Bật quyền ngay") }
                         OutlinedButton(onClick = {
                             onCheck()
                             NotiCollectorService.tryRequestRebind(ctx)
@@ -296,7 +278,7 @@ fun SettingsScreen(granted: Boolean, onCheck: () -> Unit) {
 
         // Nut test nhanh (sieu tien khi chay tren gia lap laptop!)
         item {
-            Card {
+            OutlinedCard(modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Test nhanh (tiện cho giả lập trên laptop)", style = MaterialTheme.typography.titleSmall)
                     Text(
@@ -333,7 +315,7 @@ fun SettingsScreen(granted: Boolean, onCheck: () -> Unit) {
 
         // 1) Tom tat sang 7:30
         item {
-            Card {
+            OutlinedCard(modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(
                         Modifier.fillMaxWidth(),

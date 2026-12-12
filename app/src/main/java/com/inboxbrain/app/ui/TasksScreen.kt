@@ -146,7 +146,7 @@ private fun TaskCard(
     onOpenConv: () -> Unit,
 ) {
     val isDone = task.status == 1
-    Card(modifier = Modifier.fillMaxWidth()) {
+    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp)) {
             Row(
                 Modifier.fillMaxWidth(),

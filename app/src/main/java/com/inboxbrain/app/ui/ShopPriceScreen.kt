@@ -49,10 +49,13 @@ private fun ShopPriceReady(onOpenConv: (Long) -> Unit) {
     var usernameInput by remember { mutableStateOf("") }
 
     // Gom theo tung muc san pham (Spotify, Claude API, ChatGPT Plus...),
-    // moi muc xep danh sach ben ban theo GIA RE NHAT TREN TUNG DON VI (unit_price_vnd ASC).
+    // moi shop + cung goi chi giu bao gia MOI NHAT (tranh trung gia cu) va xep theo DON GIA RE NHAT.
     val categories = remember(offers) {
         offers.groupBy { it.product_key }.map { (key, list) ->
-            val sorted = list.sortedWith(
+            val latestPerShopPlan = list
+                .sortedByDescending { it.ts }
+                .distinctBy { "${it.conv_id}|${it.plan_duration.lowercase()}" }
+            val sorted = latestPerShopPlan.sortedWith(
                 compareBy<ShopOffer> { it.stock_status == "Hết hàng" }
                     .thenBy { if (it.unit_price_vnd > 0L) it.unit_price_vnd else it.price_vnd }
                     .thenBy { it.price_vnd }
@@ -171,7 +174,7 @@ private fun ShopPriceReady(onOpenConv: (Long) -> Unit) {
             onValueChange = { query = it },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
-            label = { Text("Tìm mục muốn mua (Spotify, Claude API, Cursor...)") },
+            label = { Text("Tìm sản phẩm (Spotify, Claude API...)") },
             trailingIcon = {
                 if (query.isNotEmpty()) {
                     TextButton(onClick = { query = "" }) { Text("✕") }
@@ -343,11 +346,29 @@ private fun SellerRankCard(
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary,
                 )
-                Text(
-                    TimeFormat.fullTime(offer.ts),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        TimeFormat.fullTime(offer.ts),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (offer.shop_username.isBlank()) {
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "Gắn @bot",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.clickable(onClick = onSetUsername),
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "Tin gốc",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.clickable(onClick = onViewThread),
+                    )
+                }
             }
 
             Spacer(Modifier.height(6.dp))
@@ -418,16 +439,6 @@ private fun SellerRankCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-            }
-
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                if (offer.shop_username.isBlank()) {
-                    TextButton(onClick = onSetUsername) { Text("Gắn @bot") }
-                }
-                TextButton(onClick = onViewThread) { Text("Xem tin gốc") }
             }
         }
     }

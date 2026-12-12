@@ -44,7 +44,9 @@ class P2LogicTest {
         assertTrue(dl.any { it.type == TaskType.REPLY })
 
         val money = RuleExtractor.extract("Bạn chuyển khoản giúp mình 500k vào STK 1903456789 Techcombank", isOutgoing = false, collapsed = false)
-        assertTrue(money.any { it.type == TaskType.MONEY })
+        val moneyRule = money.firstOrNull { it.type == TaskType.MONEY }
+        assertTrue(moneyRule != null)
+        assertTrue(moneyRule!!.highlight.contains("chuyển khoản"))
 
         val addr = RuleExtractor.extract("Ship tới địa chỉ số 12 đường Nguyễn Huệ, Quận 1 nha", isOutgoing = false, collapsed = false)
         assertTrue(addr.any { it.type == TaskType.ADDRESS })

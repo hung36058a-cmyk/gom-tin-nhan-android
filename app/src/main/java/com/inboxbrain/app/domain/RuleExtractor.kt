@@ -128,12 +128,13 @@ object RuleExtractor {
         val dlCue = deadlineCueRe.find(folded)
         if (dlCue != null || (timeMatch != null && dateMatch != null) || (timeMatch != null && raw.length >= 8)) {
             val parts = listOfNotNull(
-                dlCue?.value?.takeIf { it != timeMatch?.value && it != dateMatch?.value },
-                timeMatch?.value,
-                dateMatch?.value,
+                dlCue?.let { prettyVietnameseCue(extractRawSpan(raw, it.range, it.value)) }
+                    ?.takeIf { it != timeMatch?.value && it != dateMatch?.value },
+                timeMatch?.let { extractRawSpan(raw, it.range, it.value) },
+                dateMatch?.let { extractRawSpan(raw, it.range, it.value) },
             ).distinct()
             val highlight = if (parts.isNotEmpty()) {
-                extractOriginalSpan(raw, folded, parts.first(), parts.joinToString(" · "))
+                parts.joinToString(" · ")
             } else {
                 "Có lịch hẹn / hạn chót"
             }
@@ -144,10 +145,12 @@ object RuleExtractor {
         val amtMatch = moneyAmountRe.find(folded)
         val moneyCue = moneyCueRe.find(folded)
         if (amtMatch != null || (moneyCue != null && folded.any { it.isDigit() })) {
+            val rawAmt = amtMatch?.let { extractRawSpan(raw, it.range, it.value) }
+            val rawCue = moneyCue?.let { prettyVietnameseCue(extractRawSpan(raw, it.range, it.value)) }
             val h = when {
-                amtMatch != null && moneyCue != null -> "${amtMatch.value} (${moneyCue.value})"
-                amtMatch != null -> amtMatch.value
-                else -> moneyCue!!.value
+                rawAmt != null && rawCue != null -> "$rawAmt ($rawCue)"
+                rawAmt != null -> rawAmt
+                else -> rawCue!!
             }
             out += ExtractedRule(TaskType.MONEY, h.take(64))
         }
@@ -177,10 +180,40 @@ object RuleExtractor {
         return out
     }
 
-    private fun extractOriginalSpan(raw: String, folded: String, anchor: String, fallback: String): String {
-        val idx = folded.indexOf(anchor)
-        if (idx < 0 || idx >= raw.length) return fallback
+    // Anh xa khoang ky tu tu chuoi khong dau ve dung chuoi tieng Viet co dau ban dau
+    private fun extractRawSpan(raw: String, foldedRange: IntRange, fallback: String): String {
+        if (raw.length == Folding.fold(raw).length) {
+            val s = foldedRange.first.coerceIn(0, raw.length)
+            val e = (foldedRange.last + 1).coerceIn(s, raw.length)
+            val sub = raw.substring(s, e).trim()
+            if (sub.isNotBlank()) return sub
+        }
         return fallback
+    }
+
+    private fun prettyVietnameseCue(cue: String): String = when (Folding.fold(cue).trim()) {
+        "chuyen khoan", "ck" -> "chuyển khoản"
+        "stk", "so tai khoan" -> "số tài khoản"
+        "thanh toan" -> "thanh toán"
+        "thu ho" -> "thu hộ"
+        "tien coc", "dat coc" -> "tiền cọc"
+        "tong tien" -> "tổng tiền"
+        "hoa don" -> "hóa đơn"
+        "cong no" -> "công nợ"
+        "sang mai" -> "sáng mai"
+        "chieu mai" -> "chiều mai"
+        "toi mai" -> "tối mai"
+        "ngay mai" -> "ngày mai"
+        "tuan sau" -> "tuần sau"
+        "cuoi tuan" -> "cuối tuần"
+        "han chot" -> "hạn chót"
+        "han nop" -> "hạn nộp"
+        "cham nhat" -> "chậm nhất"
+        "hop" -> "họp"
+        "lich hop" -> "lịch họp"
+        "hen gap" -> "hẹn gặp"
+        "chu nhat" -> "Chủ nhật"
+        else -> cue
     }
 
     private fun sliceAround(raw: String, approxStart: Int, maxLen: Int): String {

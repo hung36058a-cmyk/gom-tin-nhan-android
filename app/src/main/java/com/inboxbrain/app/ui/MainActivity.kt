@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -99,22 +100,22 @@ fun Root() {
 
     val shopCatCount = remember(shopOffers) { shopOffers.map { it.product_key }.distinct().size }
     val tabs = listOf(
-        "Hộp thư",
-        if (openTasks.isNotEmpty()) "Việc (${openTasks.size})" else "Việc",
-        if (shopCatCount > 0) "Shop ($shopCatCount)" else "Shop",
-        if (pendingDrafts.isNotEmpty()) "Nháp (${pendingDrafts.size})" else "Nháp",
-        "Cài đặt",
+        "📥" to "Hộp thư",
+        "✅" to if (openTasks.isNotEmpty()) "Việc (${openTasks.size})" else "Việc",
+        "🛒" to if (shopCatCount > 0) "Shop ($shopCatCount)" else "Shop",
+        "✍️" to if (pendingDrafts.isNotEmpty()) "Nháp (${pendingDrafts.size})" else "Nháp",
+        "⚙️" to "Cài đặt",
     )
 
     Scaffold(
         bottomBar = {
             NavigationBar {
-                tabs.forEachIndexed { i, t ->
+                tabs.forEachIndexed { i, (iconGlyph, title) ->
                     NavigationBarItem(
                         selected = tab == i,
                         onClick = { tab = i },
-                        icon = {},
-                        label = { Text(t, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        icon = { Text(iconGlyph, fontSize = 18.sp) },
+                        label = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     )
                 }
             }
