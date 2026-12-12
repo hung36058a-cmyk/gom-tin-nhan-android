@@ -19,6 +19,14 @@ data class Extracted(
 object Extractor {
     private val collapsedRe = Regex("^\\s*\\d+\\s*(tin nhắn|tin mới|messages?)\\b", RegexOption.IGNORE_CASE)
 
+    // A price label like "Claude Pro: 150k" is part of the message, not the sender.
+    internal fun splitBody(telegram: Boolean, title: String, body: String): ThreadNormalizer.SplitBody {
+        val prefix = body.substringBefore(':', "").take(50)
+        if (telegram && (ShopPriceParser.hasProduct(prefix) ||
+                ShopPriceParser.isPlanLabel(prefix))) return ThreadNormalizer.SplitBody(title, body.trim())
+        return ThreadNormalizer.splitInlineSender(title, title, body)
+    }
+
     @Suppress("DEPRECATION")
     fun extract(
         selfPkg: String,
@@ -31,10 +39,18 @@ object Extractor {
         val n = sbn.notification
         val ex = n.extras ?: return emptyList()
 
+        if (!MessageFilter.accept(
+                pkg, n.category, ex.getString(Notification.EXTRA_TEMPLATE), n.channelId,
+                ex.containsKey(Notification.EXTRA_MEDIA_SESSION),
+                !ex.getParcelableArray(Notification.EXTRA_MESSAGES).isNullOrEmpty(),
+                n.actions?.any { a -> a.remoteInputs?.any { it.allowFreeFormInput } == true } == true,
+            )
+        ) return emptyList()
+
         val isGroupSummary = (n.flags and Notification.FLAG_GROUP_SUMMARY) != 0
         val isTele = ShopPriceParser.isTelegram(pkg)
         // Bo qua thong bao gom nhom rong; rieng Telegram neu summary co EXTRA_TEXT_LINES thi van doc tung dong!
-        if (isGroupSummary && (!isTele || ex.getCharSequenceArray(Notification.EXTRA_TEXT_LINES).isNullOrEmpty())) {
+        if (isGroupSummary && !isTele) {
             return emptyList()
         }
 
@@ -87,7 +103,7 @@ object Extractor {
             val out = lines.mapNotNull { line ->
                 val text = line?.toString()?.trim().orEmpty()
                 if (text.isBlank()) return@mapNotNull null
-                val split = ThreadNormalizer.splitInlineSender(normTitle, normTitle, text)
+                val split = splitBody(isTele, normTitle, text)
                 // Neu la Telegram summary ("Shop A: Spotify 35k"), dung ten Shop lam title hoi thoai rieng!
                 val lineTitle = if (isGroupSummary && isTele && !split.sender.isNullOrBlank()) {
                     ThreadNormalizer.normalizeTitle(split.sender, pkg)
@@ -110,10 +126,11 @@ object Extractor {
         }
 
         // 3) TEXT/BIG_TEXT thong thuong (Zalo, LINE, SMS, Telegram don...)
-        val rawBody = ex.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
+        if (isGroupSummary) return emptyList()
+        val rawBody = ex.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.takeIf { it.isNotBlank() }
             ?: ex.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
         if (rawBody.isBlank()) return emptyList()
-        val split = ThreadNormalizer.splitInlineSender(normTitle, normTitle, rawBody)
+        val split = splitBody(isTele, normTitle, rawBody)
         val collapsed = collapsedRe.containsMatchIn(split.body)
         val isOut = knownSelfName.isNotBlank() &&
             split.sender != null && split.sender.equals(knownSelfName, ignoreCase = true)

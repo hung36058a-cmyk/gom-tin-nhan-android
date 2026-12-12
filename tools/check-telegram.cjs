@@ -1,0 +1,46 @@
+const fs=require("node:fs"),assert=require("node:assert/strict"),vm=require("node:vm");
+const path=require("node:path");
+const html=fs.readFileSync(path.join(__dirname,"So-gia-Telegram.html"),"utf8");
+const src=html.split("<script>")[1].split("</script>")[0];
+const elems={};class Element {value="";children=[];append(...nodes){this.children.push(...nodes)} replaceChildren(...nodes){this.children=nodes}add(o){this.children.push(o)}}
+const document={getElementById(id){return elems[id]??=new Element()},createElement(){return new Element()}};
+const ctx={document,Option:class extends Element{},assert};vm.createContext(ctx);vm.runInContext(src,ctx);
+const {parse,scan,merge}=ctx;
+const a=parse("Claude Pro 1 tháng 150k | ChatGPT Plus 3 tháng 240k\nClaude API 10$ credit: 180k\nSpotify 1 năm 240.000₫");
+assert.deepEqual(Array.from(a,r=>r.rate),[150000,80000,18000,20000]);
+assert.equal(parse("Claude Pro: 6$/month")[0].rate,153000);
+assert.equal(parse("Chuyển khoản cho em 300k").length,0);
+assert.equal(parse("Claude API 10$ credit").length,0);
+const m=(n,text)=>({id:n,type:"message",date_unixtime:n,from_id:"user27",text});
+const single={type:"bot_chat",id:27,name:"Shop A",messages:[...Array.from({length:550},(_,i)=>m(i+1,"Claude Pro 1 tháng 100k")),m(600,[{type:"bold",text:"Claude Pro"}," 1 tháng: ",{type:"strikethrough",text:"90k"},"150k"]),{...m(700,"Claude Pro 1 tháng 5k"),from_id:"user11"}]};
+const multi={personal_information:{user_id:11},chats:{list:[single,{type:"private_channel",id:30,name:"Shop B",messages:[{...m(900,""),inline_bot_buttons:[[{text:"Claude Pro 3 tháng 330k"}]]},m(901,"Claude Max 5x 1 tháng 500k (hết hàng)")]}]}};
+const sc=scan(multi);assert.equal(sc.count,554);assert.equal(sc.out.size,3);
+assert.equal([...scan(single).out.values()][0].price,150000);
+merge(sc);merge(sc);assert.equal(elems.results.children.length,2);assert.equal(elems.results.children[0].children[1].children[0].children[0].textContent,"Shop B");
+assert.equal(elems.results.children[0].children.length,3);elems.q.value="Max";elems.q.oninput();assert.equal(elems.results.children.length,1);
+elems.reset.onclick();assert.equal(elems.results.children.length,0);
+elems.shop.value="Shop C";elems.body.value="ChatGPT Pro 1 tháng 350k";elems.add.onclick();assert.equal(elems.results.children.length,1);
+console.log("PASS: JSON, single/multi, own messages, mixed text, buttons, 554 records, dedup, products, units, UI sorting/filter/reset/paste");
+const {DatabaseSync}=require('node:sqlite');
+const dao = fs.readFileSync(path.join(__dirname,'../app/src/main/java/com/inboxbrain/app/data/db/Daos.kt'),'utf8');
+const sql = dao.match(/SELECT o\.\*[^]*?(?=""")/)[0];
+const db = new DatabaseSync(':memory:');
+db.exec(`
+  CREATE TABLE shop_offers(id INTEGER PRIMARY KEY,conv_id INT, msg_id INT, product_key TEXT,
+      plan_duration TEXT,unit_label TEXT,ts INT,price_vnd INT);
+  CREATE TABLE conversations(id INT PRIMARY KEY,thread_key TEXT,is_shop INT);
+  CREATE TABLE messages(id INT PRIMARY KEY,nkey TEXT);
+  INSERT INTO conversations VALUES(1,'export:A',1),(2,'live',1),(3,'export:C',1);
+  INSERT INTO messages VALUES(1,'export:test'),(2,'live'),(3,'export:c');`);
+const add=db.prepare('INSERT INTO shop_offers VALUES (?,?,?,?,?,?,?,?)');
+for(let i=1;i<=550;i++) add.run(i,1,1,'claude pro','1 month','month',i,i*1000);
+add.run(551,2,2,'claude pro','1 month','month',700,105000);
+add.run(552,2,2,'claude pro','1 month','month',700,108000);
+add.run(553,2,2,'claude pro','3 months','month',700,250000);
+add.run(554,3,3,'claude pro','','pack',700,50000);
+const ids=()=>db.prepare(sql).all().map(x=>x.id).sort();
+assert.deepEqual(ids(),[550,552,553,554]);
+db.exec('UPDATE conversations SET is_shop=0 WHERE id=3');
+assert.deepEqual(ids(),[550,552,553]);
+db.close();
+console.log('PASS: SQLite latest quotes across 554 rows, tie, term and source toggle');

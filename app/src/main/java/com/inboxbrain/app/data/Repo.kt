@@ -3,6 +3,7 @@ package com.inboxbrain.app.data
 import android.content.Context
 import androidx.room.withTransaction
 import com.inboxbrain.app.collector.Extracted
+import com.inboxbrain.app.collector.MessageFilter
 import com.inboxbrain.app.collector.ThreadNormalizer
 import com.inboxbrain.app.core.Folding
 import com.inboxbrain.app.core.Graph
@@ -21,6 +22,7 @@ import com.inboxbrain.app.domain.ExtractedRule
 import com.inboxbrain.app.domain.ParsedShopOffer
 import com.inboxbrain.app.domain.RuleExtractor
 import com.inboxbrain.app.domain.ShopPriceParser
+import com.inboxbrain.app.domain.HistoryShop
 import com.inboxbrain.app.domain.TaskType
 
 class Repo(private val db: InboxDb) {
@@ -31,8 +33,8 @@ class Repo(private val db: InboxDb) {
         val titleSearch = Folding.fold(normTitle)
         val previewText = e.body.trim().take(160)
         val tk = ThreadNormalizer.threadKey(e.pkg, normTitle)
-        val looksShop = ShopPriceParser.looksLikeShop(e.pkg, normTitle, e.body)
-        val parsedOffers = if (looksShop) ShopPriceParser.parseOffers(e.body, normTitle) else emptyList()
+        val looksShop = !e.isOutgoing && !e.collapsed && ShopPriceParser.looksLikeShop(e.pkg, normTitle, e.body)
+        val parsedOffers = if (looksShop) ShopPriceParser.parseOffers(e.body, normTitle, knownOnly = true) else emptyList()
         // Chi tu dong chuyen sang Shop khi thuc su boc duoc >= 1 san pham/gia -> khong bao gio bi an mat tin!
         val autoShop = looksShop && parsedOffers.isNotEmpty()
         val detectedUser = ShopPriceParser.extractUsername(e.body)
@@ -84,7 +86,9 @@ class Repo(private val db: InboxDb) {
 
             if (inserted != -1L) {
                 if (isShopConv) {
-                    val offers = parsedOffers.ifEmpty { ShopPriceParser.parseOffers(e.body, normTitle) }
+                    val offers = if (e.isOutgoing || e.collapsed) emptyList() else parsedOffers.ifEmpty {
+                        ShopPriceParser.parseOffers(e.body, normTitle, knownOnly = true)
+                    }
                     for (o in offers) {
                         dao.insertShopOffer(toEntity(convId, inserted, e.pkg, normTitle, shopUsername, e.ts, o))
                     }
@@ -104,6 +108,38 @@ class Repo(private val db: InboxDb) {
                 else dao.bumpSelf(exist.id)
             }
         }
+    }
+
+    // One compact source message per selected quote. No unread badges, tasks or inferred identity.
+    suspend fun saveHistory(shops: List<HistoryShop>): Int = db.withTransaction {
+        val pkg = "org.telegram.messenger"
+        var added = 0
+        for (shop in shops) {
+            val tk = "export:" + Folding.sha256(shop.key)
+            val title = ThreadNormalizer.normalizeTitle(shop.title, pkg)
+            val search = Folding.fold(title)
+            val convId = dao.findConv(pkg, tk) ?: dao.insertConversation(
+                Conversation(app_pkg = pkg, thread_key = tk, title = title, title_search = search,
+                    last_ts = 0L, is_shop = true)
+            )
+            val username = dao.getConversation(convId)?.shop_username.orEmpty()
+            dao.updateConvShop(convId, true, username)
+            for ((messageId, ts, offer) in shop.quotes) {
+                val key = "$tk:$messageId"
+                val body = listOf(offer.productName, offer.planDuration, offer.rawLine)
+                    .filter { it.isNotBlank() }.joinToString(" · ")
+                val hash = Folding.sha256("$key|$body|${offer.priceVnd}|${offer.unitLabel}")
+                val msgId = dao.insertMessage(Message(
+                    conv_id = convId, sender = title, body = body, body_search = Folding.fold(body),
+                    ts = ts, pkg = pkg, nkey = key, hash = hash, un = 0,
+                ))
+                if (msgId == -1L) continue
+                dao.touchConv(convId, title, search, body.take(160), ts)
+                val source = if (username.isBlank()) offer else offer.copy(shopUsername = username)
+                if (dao.insertShopOffer(toEntity(convId, msgId, pkg, title, username, ts, source)) != -1L) added++
+            }
+        }
+        added
     }
 
     private fun toEntity(
@@ -194,12 +230,14 @@ class Repo(private val db: InboxDb) {
             val conv = dao.getConversation(convId) ?: return@withTransaction
             val cleanUser = username.trim().removePrefix("@")
             dao.updateConvShop(convId, isShop, cleanUser)
+            if (conv.thread_key.startsWith("export:")) return@withTransaction
             if (isShop) {
                 dao.deleteTasksInConv(convId)
                 val msgs = dao.recentMessagesInConv(convId, 100)
                 val finalUser = cleanUser.ifBlank { conv.shop_username }
                 for (m in msgs) {
-                    val offers = ShopPriceParser.parseOffers(m.body, conv.title)
+                    if (m.is_outgoing || m.collapsed) continue
+                    val offers = ShopPriceParser.parseOffers(m.body, conv.title, knownOnly = true)
                     for (o in offers) {
                         dao.insertShopOffer(toEntity(convId, m.id, m.pkg, conv.title, finalUser, m.ts, o))
                     }
@@ -226,8 +264,10 @@ class Repo(private val db: InboxDb) {
             val convCache = mutableMapOf<Long, Conversation?>()
             for (m in msgs) {
                 val conv = convCache.getOrPut(m.conv_id) { dao.getConversation(m.conv_id) } ?: continue
+                if (m.nkey.startsWith("export:") || m.pkg in MessageFilter.musicPackages) continue
                 if (conv.is_shop) {
-                    val offers = ShopPriceParser.parseOffers(m.body, conv.title)
+                    if (m.is_outgoing || m.collapsed) continue
+                    val offers = ShopPriceParser.parseOffers(m.body, conv.title, knownOnly = true)
                     for (o in offers) {
                         val res = dao.insertShopOffer(toEntity(m.conv_id, m.id, m.pkg, conv.title, conv.shop_username, m.ts, o))
                         if (res != -1L) added++
@@ -355,8 +395,8 @@ class Repo(private val db: InboxDb) {
     }
 
     suspend fun buildDigest(): DigestSummary {
-        val unread = dao.unreadConversationsSnapshot()
-        val tasks = dao.openTasksSnapshot()
+        val unread = dao.unreadConversationsSnapshot(MessageFilter.musicPackages)
+        val tasks = dao.openTasksSnapshot(MessageFilter.musicPackages)
         return DigestBuilder.build(unread, tasks) { pkg -> Graph.appName(pkg) }
     }
 
@@ -365,7 +405,7 @@ class Repo(private val db: InboxDb) {
     suspend fun setDraftStatus(id: Long, status: Int) = dao.setDraftStatus(id, status)
     fun observePendingDrafts() = dao.observePendingDrafts()
     fun observeVisibleDrafts() = dao.observeVisibleDrafts()
-    fun observeOpenTaskCount() = dao.observeOpenTaskCount()
+    fun observeOpenTaskCount() = dao.observeOpenTaskCount(MessageFilter.musicPackages)
     fun observePendingDraftCount() = dao.observePendingDraftCount()
     fun observeShopCategoryCount() = dao.observeShopCategoryCount()
 
@@ -380,10 +420,10 @@ class Repo(private val db: InboxDb) {
     suspend fun resolveReplyTasksInConv(convId: Long) = dao.resolveReplyTasksInConv(convId)
 
     suspend fun selfCandidates() = dao.selfCandidates()
-    fun observeConversations() = dao.observeConversations()
+    fun observeConversations() = dao.observeConversations(MessageFilter.musicPackages)
     fun observeMessages(convId: Long) = dao.observeMessages(convId)
-    fun observeOpenTasks() = dao.observeOpenTasks()
-    fun observeVisibleTasks() = dao.observeVisibleTasks()
+    fun observeOpenTasks() = dao.observeOpenTasks(MessageFilter.musicPackages)
+    fun observeVisibleTasks() = dao.observeVisibleTasks(MessageFilter.musicPackages)
     fun observeConvOpenTasks(convId: Long) = dao.observeConvOpenTasks(convId)
     fun observeSeenApps() = dao.observeSeenApps()
 
@@ -402,6 +442,7 @@ class Repo(private val db: InboxDb) {
             emptyList()
         }
         return (ftsHits + likeHits)
+            .filterNot { it.pkg in MessageFilter.musicPackages }
             .distinctBy { it.id }
             .sortedByDescending { it.ts }
             .take(100)

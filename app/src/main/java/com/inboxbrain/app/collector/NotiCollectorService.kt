@@ -38,8 +38,9 @@ class NotiCollectorService : NotificationListenerService() {
                     if (pkg == ctx.packageName) continue
                     if (sbn.isOngoing) continue
                     if (AppFilter.isSystemNoise(ctx.packageName, pkg)) continue
-                    if (sbn.notification.category == Notification.CATEGORY_TRANSPORT) continue
+                    if (!Prefs.isAppEnabled(ctx, pkg) || !sbn.isClearable) continue
                     try {
+                        if (Extractor.extract(ctx.packageName, sbn).isEmpty()) continue
                         svc.cancelNotification(sbn.key)
                         cleared++
                     } catch (_: Throwable) {}

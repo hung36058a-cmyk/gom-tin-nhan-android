@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="vi"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>So giá SaaS · Telegram</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f7fb;color:#152641;font:16px/1.5 system-ui,sans-serif}
+main{max-width:940px;margin:auto;padding:26px 16px}h1{letter-spacing:-1px;font-size:clamp(26px,5vw,36px);margin:0}
+h2{font-size:19px;margin:0 0 8px}small,p,summary{color:#51637c;font-size:14px}p{margin:6px 0 16px}
+section,article{background:white;padding:18px;border-radius:16px;border:1px solid #dbe3f0;margin:12px 0}
+input,textarea,button,.button,select{font:inherit;padding:10px 14px;border-radius:10px;border:1px solid #c8d4e7;max-width:100%;background:white;color:inherit}
+button,.button,select,summary{cursor:pointer}.button,button{background:#234bc7;color:white;border:0;font-weight:600;display:inline-block}
+textarea{resize:vertical;min-height:98px}textarea,details input{width:100%;margin:8px 0}details{margin-top:12px}summary{font-weight:600}
+.row,header,.quote{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+#q{flex:1;min-width:170px}.quote{border-top:1px solid #e5ecf5;padding:12px 0;align-items:start}.quote:last-child{padding-bottom:0}
+.quote div:first-child{flex:1;min-width:150px;overflow-wrap:anywhere}.quote div:last-child{text-align:right}
+small{display:block}.best{color:#007458}.sold{opacity:.66}.pill{border-radius:999px;color:#006451;background:#def6ee;padding:5px 12px;font-size:13px;font-weight:600}
+#log{margin:12px 0 0;color:#3c4e6b}#reset{background:transparent;color:#37506e;font-size:14px;padding:8px}
+#empty{text-align:center;margin-top:32px}#pick{position:absolute;width:1px;height:1px;opacity:0}.button:focus-within{outline:3px solid #6799ff}
+</style>
+<main>
+<header><h1>So giá SaaS</h1><span class="pill">Xử lý trên máy</span></header>
+<p>So giá mới nhất theo từng shop và thời hạn. Giá USD tạm tính theo 25.500đ.</p>
+<section>
+<div class="row"><label class="button">Chọn tệp Telegram JSON<input id="pick" type="file" multiple accept=".json,application/json"></label><button id="reset">Xóa phiên</button></div>
+<details><summary>Cách lấy lịch sử Telegram</summary>
+<p>Trên Telegram Desktop, mở shop → ⋮ → Export chat history → JSON. Bỏ ảnh và video. Để quét nhiều chat, vào Settings → Advanced → Export Telegram data, chọn phần trò chuyện và JSON. Chọn một hoặc nhiều tệp result.json ở đây.</p>
+<p>Kênh công khai có thể thiếu bài của shop. Hãy dán phần giá nếu cần. Trang chỉ đọc tệp đã chọn, không gửi dữ liệu đi. Đóng trang để xóa kết quả trong bộ nhớ.</p></details>
+<details><summary>Dán bảng giá của một shop</summary>
+<input id="shop" placeholder="Tên shop hoặc @bot" maxlength="120" aria-label="Tên shop">
+<textarea id="body" placeholder="Claude Pro 1 tháng 150k&#10;ChatGPT Plus 3 tháng 240k" aria-label="Bảng giá"></textarea>
+<button id="add">Thêm báo giá</button></details>
+<p id="log" role="status">Chưa có dữ liệu.</p>
+</section>
+<div class="row"><input type="search" id="q" placeholder="Tìm gói hoặc shop" aria-label="Tìm gói hoặc shop">
+<select id="filter" aria-label="Lọc theo shop"><option value="">Tất cả shop</option></select></div>
+<div id="results"></div>
+<p id="empty">Chọn lịch sử hoặc dán giá để bắt đầu.</p>
+</main>
+<script>
+"use strict";
+const fold = s => String(s||'').toLowerCase().normalize('NFD').replace(/\p{M}/gu,'').replace(/đ/g,'d');
+const products = [
+  [/\b(?:claude|anthropic)\s*api\b|claude.*credit/,'Claude API'],[/\b(?:openai|chatgpt|gpt)\s*api\b/,'OpenAI API'],
+  [/\bopenrouter\b/,'OpenRouter API'],[/gemini\s*api/,'Gemini API'],
+  [/claude\s*max\s*(?:20\s*x|x\s*20)/,'Claude Max 20x'],[/claude\s*max\s*(?:5\s*x|x\s*5)/,'Claude Max 5x'],
+  [/\bclaude\s*max/,'Claude Max'],[/claude\s*pro/,'Claude Pro'],[/claude\s*team/,'Claude Team'],[/\bclaude\b/,'Claude'],
+  [/\bgpt\s*pro|chat\s*gpt\s*pro/,'ChatGPT Pro'],[/gpt\s*plus/,'ChatGPT Plus'],[/gpt\s*(business|team)/,'ChatGPT Business'],[/gpt\s*go\b/,'ChatGPT Go'],[/chat\s*gpt/,'ChatGPT'],
+  [/cursor\s*ultra/,'Cursor Ultra'],[/cursor\s*pro(\+|\s*plus)/,'Cursor Pro Plus'],[/\bcursor\b/,'Cursor Pro'],
+  [/(gemini|google ai)\s*ultra/,'Gemini Ultra'],[/(gemini|google ai)\s*pro/,'Gemini Pro'],
+  ...['Canva Pro','CapCut Pro','Gemini','Spotify','Netflix','Perplexity Pro','YouTube Premium','GitHub Copilot','Telegram Premium','Adobe','Notion','Midjourney','Figma','Grok','ElevenLabs','Windsurf','VPN','Microsoft 365','Duolingo','Discord Nitro'].map(n=>[new RegExp('\\b'+n.replace(/ (Pro|Premium)$/,'').toLowerCase()+'\\b'),n])
+];
+function rich(t){return Array.isArray(t)?t.map(rich).join(''):typeof t==='string'?t:t?.type==='strikethrough'?'':String(t?.text||'')}
+function parse(text){
+  let header='', rows=[];
+  const cost=/\b(\d+(?:[.,]\d{1,2})?)\s*(k|trieu|tr)\b|\b(\d{1,3}(?:[.,]\d{3})+)(?:\s*(?:vnd|d|₫))?|\b(\d{4,8})\s*(?:vnd|d|₫)/;
+  const usd=/\$\s*(\d+(?:[.,]\d{1,2})?)|\b(\d+(?:[.,]\d{1,2})?)\s*(?:\$|usdt?\b)/;
+  for(const line of text.split(/\r?\n/)){
+    const parts=line.split(/[;|•]/);
+    for(const raw of parts.filter(p=>cost.test(fold(p))||usd.test(p)).length>1&&!/credit/i.test(line)?parts:[line]){
+      const s=fold(raw); if(/\b(so du|don hang|chuyen khoan|nap tien|stk)\b/.test(s))continue;
+      const product=products.find(([re])=>re.test(s))?.[1];
+      if(product)header=product;
+      if(!header||(!product&&!/\b(thang|ngay|nam|gia|goi|credit|month|year)\b|^\s*[$\d]/.test(s)))continue;
+      const v=s.match(cost),u=s.match(usd),dollars=u?Number((u[1]||u[2]).replace(',','.')):0;
+      if(!v&&!dollars||!v&&s.includes('credit'))continue;
+      const price=Math.round(v?(v[1]?Number(v[1].replace(',','.'))*(v[2]==='k'?1000:1000000):Number((v[3]||v[4]).replace(/[.,]/g,''))):dollars*25500);
+      if(!(price>=1000&&price<=500000000))continue;
+      let qty=1,unit='gói',plan='Chưa rõ hạn';
+      const term=s.match(/\b(\d{1,3})\s*(thang|th|m|months?|nam|years?|y|ngay|days?)\b/);
+      if(v&&dollars&&header.endsWith('API')){qty=dollars;unit='1 USD credit';plan=qty+' USD credit'}
+      else if(term&&+term[1]){let n=+term[1],y=/^(nam|y)/.test(term[2]),day=/^(ngay|day)/.test(term[2]);qty=y?n*12:day?n/30:n;plan=n+(y?' năm':day?' ngày':' tháng');unit='tháng'}
+      else if(/\/(thang|month|mo)\b/.test(s)){unit='tháng';plan='1 tháng'}
+      else if(/\/(nam|year)\b/.test(s)){unit='tháng';plan='1 năm';qty=12}
+      else if(/vinh vien|lifetime|tron doi/.test(s)){unit=plan='trọn đời'}
+      const variant=/\b(shared?|dung chung)\b/.test(s)?' · Dùng chung':/\b(private|dung rieng|ca nhan)\b/.test(s)?' · Cá nhân':'';
+      rows.push({product:header+variant,price,unit,plan,rate:Math.round(price/qty),sold:/het hang|sold out|out of stock|tam het/.test(s),line:raw.trim().slice(0,230)});
+    }
+  }
+  return rows;
+}
+function scan(data){
+  const chats=Array.isArray(data.messages)?[data]:[...(data.chats?.list||[]),...(data.left_chats?.list||[])];
+  if(!chats.length)throw Error('Không thấy lịch sử trong tệp');
+  const out=new Map(), own=data.personal_information?.user_id;
+  let count=0;
+  for(const chat of chats){
+    const name=String(chat.name||chat.id||'Telegram'), id=(chat.type||'chat')+':'+(chat.id||name);
+    for(const m of chat.messages||[]){
+      count++;
+      if(m.type!=='message'||(own&&m.from_id==='user'+own))continue;
+      if(['bot_chat','personal_chat'].includes(chat.type)&&chat.id&&m.from_id?.startsWith('user')&&m.from_id!=='user'+chat.id)continue;
+      const ts=1000*(Number(m.edited_unixtime)||Number(m.date_unixtime))||Date.parse(m.date);
+      if(!Number.isFinite(ts))continue;
+      const text=[rich(m.text||m.text_entities),...(m.inline_bot_buttons||[]).flat().map(rich)].join('\n');
+      if(!/\d/.test(text))continue;
+      for(const r of parse(text)){
+        const k=JSON.stringify([id,r.product,r.unit,r.plan]),old=out.get(k);
+        if(!old||old.ts<=ts)out.set(k,{...r,name,id,ts});
+      }
+    }
+  }
+  return {out,count};
+}
+const $=id=>document.getElementById(id),fmt=n=>n.toLocaleString('vi-VN')+'đ';
+function el(tag,text,cls){const n=document.createElement(tag);n.textContent=text||'';if(cls)n.className=cls;return n}
+const all=new Map();
+function merge(scanResult){
+  for(const [k,r] of scanResult.out)if(!all.has(k)||all.get(k).ts<=r.ts)all.set(k,r);
+  const shops=new Map([...all.values()].map(r=>[r.id,r.name]));
+  $('filter').replaceChildren(new Option('Tất cả shop',''));
+  for(const [id,name] of shops)$('filter').add(new Option(name,id));
+  $('q').value='';render();
+}
+function render(){
+  const groups=new Map(),q=fold($('q').value.trim());
+  for(const r of all.values()){
+    if($('filter').value&&r.id!==$('filter').value||!fold(r.product+' '+r.name+' '+r.line).includes(q))continue;
+    const k=r.product+' · '+r.unit;
+    if(!groups.has(k))groups.set(k,[]);
+    groups.get(k).push(r);
+  }
+  $('results').replaceChildren();$('empty').hidden=groups.size>0;
+  $('empty').textContent=all.size?'Không tìm thấy gói phù hợp.':'Chọn lịch sử hoặc dán giá để bắt đầu.';
+  for(const [title,rows] of [...groups].sort((a,b)=>b[1].length-a[1].length)){
+    const card=el('article');card.append(el('h2',title));
+    rows.sort((a,b)=>a.sold-b.sold||a.rate-b.rate||b.ts-a.ts).forEach((r,i)=>{
+      const row=el('div','','quote'+(r.sold?' sold':'')),left=el('div'),right=el('div');
+      left.append(el('strong',r.name),el('small',new Date(r.ts).toLocaleDateString('vi-VN')+' · '+r.line));
+      right.append(el('strong',(r.sold?'Hết hàng · ':'')+fmt(r.rate)+' / '+r.unit,!i&&!r.sold?'best':''),el('small',r.plan+' · '+fmt(r.price)));
+      row.append(left,right);card.append(row);
+    });$('results').append(card);
+  }
+}
+$('pick').onchange=async e=>{
+  let n=0,failed=0;const files=[...e.target.files];if(!files.length)return;
+  $('log').textContent='Đang đọc lịch sử…';$('pick').disabled=$('reset').disabled=true;
+  for(const file of files){
+    try{if(file.size>160*1024*1024)throw Error();const result=scan(JSON.parse((await file.text()).replace(/^\uFEFF/,'')));merge(result);n+=result.count}catch{failed++}
+  }
+  e.target.value='';$('pick').disabled=$('reset').disabled=false;
+  $('log').textContent='Đã quét '+n+' tin · '+all.size+' báo giá trong phiên.'+(failed?' Có '+failed+' tệp lỗi hoặc trên 160 MB. Hãy xuất riêng từng shop.':'');
+};
+$('add').onclick=()=>{
+  const name=$('shop').value.trim(),text=$('body').value;
+  if(!name||!text.trim()){$('log').textContent='Nhập tên shop và bảng giá.';return}
+  const r=scan({name,type:'paste',messages:[{type:'message',date_unixtime:Date.now()/1000,text}]});
+  if(r.out.size){merge(r);$('body').value=$('shop').value=''}
+  $('log').textContent=r.out.size?'Đã thêm '+r.out.size+' báo giá theo giờ dán.':'Chưa nhận ra sản phẩm kèm giá.';
+};
+$('q').oninput=$('filter').onchange=render;
+$('reset').onclick=()=>{all.clear();merge({out:[]});$('body').value=$('shop').value='';$('log').textContent='Đã xóa kết quả trong phiên.'};
+</script>
+</html>

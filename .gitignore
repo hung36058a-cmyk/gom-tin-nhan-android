@@ -7,3 +7,9 @@
 /captures
 *.jks
 *.keystore
+
+# Private Telegram Desktop exports
+result.json
+ChatExport_*/
+DataExport_*/
+*.session*

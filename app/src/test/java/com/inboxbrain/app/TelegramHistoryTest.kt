@@ -1,0 +1,106 @@
+package com.inboxbrain.app
+
+import com.inboxbrain.app.collector.Extractor
+import com.inboxbrain.app.collector.MessageFilter
+import com.inboxbrain.app.data.db.ShopOffer
+import com.inboxbrain.app.data.db.SourcedOffer
+import com.inboxbrain.app.domain.ShopPriceParser
+import com.inboxbrain.app.domain.ShopRanking
+import com.inboxbrain.app.domain.TelegramHistory
+import org.junit.Assert.*
+import org.junit.Test
+
+class TelegramHistoryTest {
+    @Test
+    fun fullExportScansRichTextAndButtonsWithoutStoringServiceOrOwnMessages() {
+        val json = """
+        {"personal_information":{"user_id":10},"chats":{"list":[
+          {"type":"bot_chat","id":5332211000,"name":"A","messages":[
+            {"id":3,"type":"message","date_unixtime":"300","from_id":"user10","text":"Claude Pro 1 tháng 5k"},
+            {"id":2,"type":"message","date_unixtime":"200","from_id":"user5332211000",
+             "text":[{"type":"bold","text":"Claude Pro"}," 1 tháng: ",{"type":"strikethrough","text":"150k"}," 120k"],
+             "text_entities":[{"text":"ChatGPT Plus 500k"}]},
+            {"id":1,"type":"message","date_unixtime":"100","text":"Claude Pro 1 tháng 90k"},
+            {"id":4,"type":"service","date_unixtime":"400","text":"Claude Pro 1 tháng 1k"}]},
+          {"type":"private_channel","id":2,"name":"B","messages":[
+            {"id":1,"type":"message","date_unixtime":305,"text":"Bảng giá",
+             "inline_bot_buttons":[[{"text":"Claude Pro 3 tháng 300.000₫","data":"ignore"}]]}]},
+          {"type":"personal_chat","id":3,"name":"C","messages":[
+            {"id":1,"type":"message","date_unixtime":305,"text":"Chuyển khoản 500k nhé"}]}
+        ]}}
+        """.trimIndent()
+        val scan = TelegramHistory.scan(json.reader())
+        assertEquals(3, scan.chats)
+        assertEquals(6, scan.messages)
+        assertEquals(2, scan.shops.size)
+        val a = scan.shops.first { it.title == "A" }
+        assertEquals("bot_chat:5332211000", a.key)
+        assertEquals(120_000L, a.quotes.single().offer.unitPriceVnd)
+        assertEquals(200_000L, a.quotes.single().time)
+        assertEquals(100_000L, scan.shops.first { it.title == "B" }.quotes.single().offer.unitPriceVnd)
+    }
+
+    @Test
+    fun scansSingleChatBeyondOldLimitsAndRespectsEdits() {
+        val rows = (1..520).joinToString(",") {
+            """{"id":$it,"type":"message","date_unixtime":$it,"text":"ChatGPT Plus 1 tháng 99k"}"""
+        }
+        val json = """{"name":"Bot","id":4,"messages":[$rows,
+            {"id":521,"type":"message","date_unixtime":1,"edited_unixtime":600,
+             "text":"ChatGPT Plus 1 tháng 150k (hết hàng)\nChatGPT Pro 6$/month"}]}"""
+        val offers = TelegramHistory.scan(json.reader()).shops.single().quotes.map { it.offer }
+        assertEquals(2, offers.size)
+        assertEquals("Hết hàng", offers.first { it.productName == "ChatGPT Plus" }.stockStatus)
+        assertEquals(153_000L, offers.first { it.productName == "ChatGPT Pro" }.unitPriceVnd)
+        for (bad in listOf("{}", "<html>", json.dropLast(1))) {
+            assertTrue(runCatching { TelegramHistory.scan(bad.reader()) }.isFailure)
+        }
+    }
+
+    @Test
+    fun keepsProductLabelsAndDistinguishesPlans() {
+        val row = "Claude Pro: 150k/tháng"
+        assertEquals(row, Extractor.splitBody(true, "Shop A", row).body)
+        assertEquals("Shop A", Extractor.splitBody(true, "Telegram", "Shop A: $row").sender)
+        val offers = ShopPriceParser.parseOffers("$row | Claude Max 5x 1 tháng 900k\nClaude API 10$ credit: 180k")
+        assertEquals(listOf("Claude Pro", "Claude Max 5x", "Claude API"), offers.map { it.productName })
+        assertEquals(18_000L, offers.last().unitPriceVnd)
+        assertTrue(ShopPriceParser.parseOffers("Claude API 10$ credit").isEmpty())
+        assertEquals(25, ShopPriceParser.parseOffers((1..25).joinToString("\n") { "Spotify $it tháng 80k" }).size)
+    }
+
+    @Test
+    fun rejectsPlaybackEvenWhenPausedAndAllowsRealTelegramMessages() {
+        fun accept(pkg: String = "org.telegram.messenger", category: String? = null, style: String? = null,
+                   media: Boolean = false, messages: Boolean = false) =
+            MessageFilter.accept(pkg, category, style, null, media, messages, false)
+        assertFalse(accept(category = "transport"))
+        assertFalse(accept(media = true, messages = true))
+        assertFalse(accept(style = "DecoratedMediaCustomViewStyle"))
+        assertFalse(accept(style = "MediaStyle"))
+        assertFalse(accept(pkg = "com.spotify.music"))
+        assertFalse(accept(category = "progress"))
+        assertFalse(accept(pkg = "com.generic.unknown"))
+        assertTrue(accept())
+        assertTrue(accept(pkg = "com.other", category = "msg"))
+        assertTrue(accept(pkg = "com.google.android.apps.messaging", messages = true))
+    }
+
+    @Test
+    fun ranksOnlyLatestComparableOffersAndSeparatesDemoAndOutOfStock() {
+        fun item(id: Long, shop: String, unit: String, price: Long, stock: String = "", key: String = "normal") =
+            SourcedOffer(ShopOffer(
+                id = id, conv_id = id, msg_id = id, pkg = "org.telegram.messenger",
+                shop_name = shop, shop_username = "", product_name = "Claude Pro", product_key = "claude pro",
+                plan_duration = "1 tháng", price_vnd = price, price_display = "$price",
+                unit_label = unit, unit_price_vnd = price, stock_status = stock, raw_line = "", ts = id,
+            ), if (id == 1L) "export:1" else "live", key)
+        val groups = ShopRanking.groups(listOf(
+            item(1, "A", "tháng", 50_000), item(2, "A", "tháng", 150_000),
+            item(3, "B", "tháng", 100_000), item(4, "C", "gói", 20_000),
+            item(5, "D", "tháng", 10_000, "Hết hàng"), item(6, "E", "tháng", 5_000, key = "demo_1")
+        ))
+        assertEquals(2, groups.size)
+        assertEquals(listOf("B", "A", "D"), groups.getValue("claude pro|tháng").map { it.shop_name })
+    }
+}

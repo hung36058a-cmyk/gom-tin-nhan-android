@@ -3,12 +3,20 @@
 Gom notification từ Messenger / Zalo / LINE / Telegram / Gmail / SMS trên Android,
 lưu **local mã hoá SQLCipher**, tìm kiếm xuyên app. Không cloud, không auto-send.
 
+## So sánh giá SaaS từ Telegram (0.5.0)
+
+- Trong Telegram Desktop, chọn **Settings → Advanced → Export Telegram data** và chọn phần trò chuyện dạng **JSON**. Hoặc mở một shop → **⋮ → Export chat history → JSON**. Có thể bỏ ảnh, video và tệp đính kèm.
+- Trên Android, chép `result.json` qua USB, mở **Shop → Nhập lịch sử Telegram**. Chọn một hay nhiều tệp, kiểm tra các nguồn rồi lưu. Có thể ẩn từng nguồn trong **Chọn shop**. Tệp xuất có thể chứa nội dung riêng tư dạng văn bản. Giữ tệp ngoài thư mục dự án và không tải lên GitHub.
+- Trên máy tính, mở [So-gia-Telegram.html](tools/So-gia-Telegram.html) bằng trình duyệt, chọn JSON hoặc dán giá. Bản này chỉ giữ kết quả trong phiên và đọc tối đa 160 MB mỗi tệp. Để kiểm tra bằng dữ liệu giả, chạy `node tools/check-telegram.cjs` trên Node 24.
+- Android đọc lần lượt nội dung chữ và nhãn nút có trong JSON. Chỉ các dòng có giá được chọn mới lưu vào cơ sở dữ liệu mã hóa. Tiền USD ước tính theo 25.500đ. So sánh giá mới nhất theo từng gói và từng đơn vị. Kiểm tra ngày, dòng gốc và điều kiện bán trước khi mua.
+- Lịch sử là ảnh chụp tại lúc xuất. [Telegram](https://core.telegram.org/import-export) giới hạn nội dung xuất từ nhóm và kênh công khai. Bảng giá nằm trong hình, tin ẩn hoặc nút không có trong tệp cần nhập qua **Dán giá**. Để nhận tin tiếp theo, bật thông báo và xem trước nội dung cho shop trong Telegram, cấp quyền đọc thông báo cho app. Có thể nhập lại lịch sử nếu bị thiếu.
+
 ## Cách lấy APK (không cần cài Android Studio)
 
 1. Mở https://github.com/hung36058a-cmyk/gom-tin-nhan-android/actions
 2. Chọn workflow **build** mới nhất (dấu ✓ xanh)
 3. Cuộn xuống mục **Artifacts** → tải `Gom-tin-nhan-debug-apk`
-4. Giải nén, chép `app-debug.apk` vào điện thoại → cài (cho phép "cài từ nguồn không xác định")
+4. Giải nén, chép `app-release.apk` vào điện thoại → cài (cho phép "cài từ nguồn không xác định")
 
 Mỗi lần push code lên `main`, GitHub tự build lại APK.
 

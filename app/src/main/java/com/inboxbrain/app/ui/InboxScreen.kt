@@ -102,8 +102,8 @@ private fun InboxReady(
     var digestExpanded by remember { mutableStateOf(false) }
     var readAllFeedback by remember { mutableStateOf<String?>(null) }
 
-    val convs by Graph.repo.observeConversations().collectAsState(initial = emptyList<ConvRow>())
-    val openTasks by Graph.repo.observeOpenTasks().collectAsState(initial = emptyList<TaskItem>())
+    val convs by remember { Graph.repo.observeConversations() }.collectAsState(initial = emptyList<ConvRow>())
+    val openTasks by remember { Graph.repo.observeOpenTasks() }.collectAsState(initial = emptyList<TaskItem>())
     var results by remember { mutableStateOf<List<Message>>(emptyList()) }
 
     LaunchedEffect(q) {

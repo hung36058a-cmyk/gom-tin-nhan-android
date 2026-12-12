@@ -186,9 +186,9 @@ fun SettingsScreen(granted: Boolean, onCheck: () -> Unit) {
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(Modifier.weight(1f)) {
-                            Text("Gom tất cả app (trừ hệ thống)", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text("Nhận tin nhắn từ cả app khác", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                             Text(
-                                "Tắt = chỉ gom app nhắn tin/mail/SMS mặc định. Bật tạm nếu muốn kiểm tra mọi app đều vào được.",
+                                "Vẫn lọc trình phát nhạc, cuộc gọi và thông báo hệ thống. App khác cần có dấu hiệu tin nhắn hoặc email.",
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }

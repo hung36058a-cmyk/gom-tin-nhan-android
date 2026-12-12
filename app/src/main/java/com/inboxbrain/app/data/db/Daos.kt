@@ -13,6 +13,8 @@ data class ConvRow(
     val open_tasks: Int = 0,
 )
 
+data class SourcedOffer(@Embedded val offer: ShopOffer, val source_key: String, val source_message: String)
+
 @Dao
 interface InboxDao {
     @Query("SELECT id FROM conversations WHERE app_pkg = :pkg AND thread_key = :tk LIMIT 1")
@@ -59,26 +61,26 @@ interface InboxDao {
             "FROM conversations c " +
             "LEFT JOIN (SELECT conv_id, COUNT(*) AS cnt FROM tasks WHERE status = 0 GROUP BY conv_id) t " +
             "ON t.conv_id = c.id " +
-            "WHERE c.is_shop = 0 ORDER BY c.last_ts DESC LIMIT 200"
+            "WHERE c.is_shop = 0 AND c.app_pkg NOT IN (:media) AND c.thread_key NOT LIKE 'export:%' ORDER BY c.last_ts DESC LIMIT 200"
     )
-    fun observeConversations(): Flow<List<ConvRow>>
+    fun observeConversations(media: Set<String>): Flow<List<ConvRow>>
 
-    @Query("SELECT COUNT(*) FROM tasks WHERE status = 0")
-    fun observeOpenTaskCount(): Flow<Int>
+    @Query("SELECT COUNT(*) FROM tasks WHERE status = 0 AND pkg NOT IN (:media)")
+    fun observeOpenTaskCount(media: Set<String>): Flow<Int>
 
     @Query("SELECT COUNT(*) FROM drafts WHERE status = 0")
     fun observePendingDraftCount(): Flow<Int>
 
-    @Query("SELECT COUNT(DISTINCT product_key) FROM shop_offers")
+    @Query("SELECT COUNT(DISTINCT product_key) FROM shop_offers JOIN conversations ON conversations.id = shop_offers.conv_id WHERE is_shop = 1")
     fun observeShopCategoryCount(): Flow<Int>
 
-    @Query("SELECT * FROM conversations WHERE app_pkg LIKE '%telegram%' OR app_pkg LIKE '%gram%' ORDER BY last_ts DESC LIMIT 100")
+    @Query("SELECT * FROM conversations WHERE app_pkg LIKE '%telegram%' OR app_pkg LIKE '%gram%' OR app_pkg LIKE '%nekox%' ORDER BY last_ts DESC")
     fun observeTelegramConversations(): Flow<List<Conversation>>
 
-    @Query("SELECT * FROM conversations WHERE unread_count > 0 AND is_shop = 0 ORDER BY last_ts DESC LIMIT 100")
-    suspend fun unreadConversationsSnapshot(): List<Conversation>
+    @Query("SELECT * FROM conversations WHERE unread_count > 0 AND is_shop = 0 AND app_pkg NOT IN (:media) ORDER BY last_ts DESC LIMIT 100")
+    suspend fun unreadConversationsSnapshot(media: Set<String>): List<Conversation>
 
-    @Query("SELECT * FROM messages WHERE conv_id = :convId ORDER BY ts ASC, id ASC LIMIT 500")
+    @Query("SELECT * FROM (SELECT * FROM messages WHERE conv_id = :convId ORDER BY ts DESC, id DESC LIMIT 500) ORDER BY ts ASC, id ASC")
     fun observeMessages(convId: Long): Flow<List<Message>>
 
     @Query("SELECT * FROM messages WHERE conv_id = :convId ORDER BY ts DESC, id DESC LIMIT :limit")
@@ -120,17 +122,17 @@ interface InboxDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertTask(t: TaskItem): Long
 
-    @Query("SELECT * FROM tasks WHERE status = 0 ORDER BY ts DESC LIMIT 300")
-    fun observeOpenTasks(): Flow<List<TaskItem>>
+    @Query("SELECT * FROM tasks WHERE status = 0 AND pkg NOT IN (:media) ORDER BY ts DESC LIMIT 300")
+    fun observeOpenTasks(media: Set<String>): Flow<List<TaskItem>>
 
-    @Query("SELECT * FROM tasks WHERE status != 2 ORDER BY status ASC, ts DESC LIMIT 300")
-    fun observeVisibleTasks(): Flow<List<TaskItem>>
+    @Query("SELECT * FROM tasks WHERE status != 2 AND pkg NOT IN (:media) ORDER BY status ASC, ts DESC LIMIT 300")
+    fun observeVisibleTasks(media: Set<String>): Flow<List<TaskItem>>
 
     @Query("SELECT * FROM tasks WHERE conv_id = :convId AND status = 0 ORDER BY ts DESC")
     fun observeConvOpenTasks(convId: Long): Flow<List<TaskItem>>
 
-    @Query("SELECT * FROM tasks WHERE status = 0 ORDER BY ts DESC LIMIT 100")
-    suspend fun openTasksSnapshot(): List<TaskItem>
+    @Query("SELECT * FROM tasks WHERE status = 0 AND pkg NOT IN (:media) ORDER BY ts DESC LIMIT 100")
+    suspend fun openTasksSnapshot(media: Set<String>): List<TaskItem>
 
     @Query("SELECT * FROM tasks WHERE conv_id = :convId AND type = 'REPLY' AND status = 0 LIMIT 1")
     suspend fun findOpenReplyTask(convId: Long): TaskItem?
@@ -167,8 +169,18 @@ interface InboxDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertShopOffer(o: ShopOffer): Long
 
-    @Query("SELECT * FROM shop_offers ORDER BY unit_price_vnd ASC, price_vnd ASC, ts DESC LIMIT 400")
-    fun observeShopOffers(): Flow<List<ShopOffer>>
+    // Apply newest-per-plan BEFORE sorting by price. An old sale must not hide today's quote.
+    @Query("""
+        SELECT o.*, c.thread_key AS source_key, m.nkey AS source_message FROM shop_offers o
+        JOIN conversations c ON c.id = o.conv_id JOIN messages m ON m.id = o.msg_id
+        WHERE c.is_shop = 1 AND NOT EXISTS (
+            SELECT 1 FROM shop_offers newer
+            WHERE newer.conv_id = o.conv_id AND newer.product_key = o.product_key
+            AND newer.plan_duration = o.plan_duration AND newer.unit_label = o.unit_label
+            AND (newer.ts > o.ts OR (newer.ts = o.ts AND newer.id > o.id))
+        )
+    """)
+    fun observeShopOffers(): Flow<List<SourcedOffer>>
 
     @Query("UPDATE shop_offers SET shop_username = :username WHERE conv_id = :convId")
     suspend fun updateOffersUsername(convId: Long, username: String)

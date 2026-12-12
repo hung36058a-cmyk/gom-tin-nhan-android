@@ -1,0 +1,31 @@
+package com.inboxbrain.app.domain
+
+import com.inboxbrain.app.data.db.ShopOffer
+import com.inboxbrain.app.data.db.SourcedOffer
+
+object ShopRanking {
+    fun seller(o: ShopOffer) = o.shop_username.ifBlank { o.shop_name }.lowercase().trim()
+
+    fun groups(rows: List<SourcedOffer>): Map<String, List<ShopOffer>> {
+        // Sample data is useful in an empty installation only.
+        val real = rows.filterNot { it.source_message.startsWith("demo_") }
+        val source = real.ifEmpty { rows }
+        val importedByTitle = source.filter { it.source_key.startsWith("export:") }
+            .groupBy { it.offer.shop_name.trim() }
+            .mapValues { (_, items) -> items.map { it.offer.conv_id }.distinct() }
+        return source.groupBy { "${it.offer.product_key}|${it.offer.unit_label}" }.mapValues { (_, items) ->
+            items.sortedWith(compareByDescending<SourcedOffer> { it.offer.ts }.thenByDescending { it.offer.id })
+                .distinctBy { row ->
+                    val o = row.offer
+                    val importedId = importedByTitle[o.shop_name.trim()]?.singleOrNull()
+                    val id = if (!row.source_key.startsWith("export:")) importedId ?: o.conv_id else o.conv_id
+                    id to o.plan_duration
+                }
+                .map { it.offer }
+                .sortedWith(compareBy<ShopOffer> { it.stock_status == "Hết hàng" }
+                    .thenBy { if (it.unit_price_vnd > 0L) it.unit_price_vnd else it.price_vnd }
+                    .thenBy { it.price_vnd }
+                    .thenByDescending { it.ts })
+        }
+    }
+}

@@ -26,7 +26,9 @@ import com.inboxbrain.app.core.Prefs
 import com.inboxbrain.app.collector.TelegramDismissal
 import com.inboxbrain.app.data.db.Conversation
 import com.inboxbrain.app.data.db.ShopOffer
+import com.inboxbrain.app.data.db.SourcedOffer
 import com.inboxbrain.app.domain.ShopPriceParser
+import com.inboxbrain.app.domain.ShopRanking
 import kotlinx.coroutines.launch
 
 private data class ShopCategoryGroup(
@@ -49,8 +51,8 @@ fun ShopPriceScreen(onOpenConv: (Long) -> Unit) {
 private fun ShopPriceReady(onOpenConv: (Long) -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val offers by Graph.repo.observeShopOffers().collectAsState(initial = emptyList<ShopOffer>())
-    val teleConvs by Graph.repo.observeTelegramConversations().collectAsState(initial = emptyList<Conversation>())
+    val offers by remember { Graph.repo.observeShopOffers() }.collectAsState(initial = emptyList<SourcedOffer>())
+    val teleConvs by remember { Graph.repo.observeTelegramConversations() }.collectAsState(initial = emptyList<Conversation>())
 
     var query by remember { mutableStateOf("") }
     var selectedCategoryKey by remember { mutableStateOf<String?>(null) }
@@ -60,30 +62,23 @@ private fun ShopPriceReady(onOpenConv: (Long) -> Unit) {
     var usernameInput by remember { mutableStateOf("") }
 
     val categories = remember(offers) {
-        val realGroups = offers.groupBy { it.product_key }.mapValues { (key, list) ->
-            val latestPerShopPlan = list
-                .sortedByDescending { it.ts }
-                .distinctBy { "${it.conv_id}|${it.plan_duration.lowercase()}" }
-            val sorted = latestPerShopPlan.sortedWith(
-                compareBy<ShopOffer> { it.stock_status == "Hết hàng" }
-                    .thenBy { if (it.unit_price_vnd > 0L) it.unit_price_vnd else it.price_vnd }
-                    .thenBy { it.price_vnd }
-                    .thenByDescending { it.ts }
-            )
-            val name = sorted.first().product_name
+        val ranked = ShopRanking.groups(offers)
+        val realGroups = ranked.mapValues { (key, sorted) ->
+            val first = sorted.first()
+            val available = sorted.filter { it.stock_status != "Hết hàng" }
             ShopCategoryGroup(
                 productKey = key,
-                displayName = name,
-                icon = ShopPriceParser.iconForCategory(name),
+                displayName = "${first.product_name} · ${first.unit_label}",
+                icon = ShopPriceParser.iconForCategory(first.product_name),
                 offers = sorted,
-                bestOffer = sorted.first(),
-                shopCount = sorted.map { it.conv_id }.distinct().size,
+                bestOffer = available.firstOrNull(),
+                shopCount = available.map { ShopRanking.seller(it) }.distinct().size,
             )
         }
 
         val suggestedPlaceholders = ShopPriceParser.SUGGESTED_CATEGORIES.mapNotNull { (name, icon) ->
             val key = Folding.fold(name).replace(Regex("[^a-z0-9]+"), " ").trim()
-            if (realGroups.containsKey(key)) null
+            if (ranked.values.any { it.first().product_key == key }) null
             else ShopCategoryGroup(
                 productKey = key,
                 displayName = name,
@@ -112,7 +107,7 @@ private fun ShopPriceReady(onOpenConv: (Long) -> Unit) {
             text = {
                 if (teleConvs.isEmpty()) {
                     Text(
-                        "Chưa nhận được thông báo nào từ Telegram. Hãy vào Telegram bỏ tắt tiếng (Unmute) các bot shop + đặt Âm thanh = Không để app tự bắt tin mới nhé!",
+                        "Chưa thấy cuộc trò chuyện. Dùng Nhập lịch sử Telegram hoặc bật thông báo và xem trước nội dung cho shop.",
                         style = MaterialTheme.typography.bodySmall,
                     )
                 } else {
@@ -136,7 +131,7 @@ private fun ShopPriceReady(onOpenConv: (Long) -> Unit) {
                                     Column(Modifier.weight(1f)) {
                                         Text(c.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         Text(
-                                            if (c.is_shop) "Đang là Shop báo giá" else "Đang ở Hộp thư",
+                                            if (c.thread_key.startsWith("export:")) "Bảng giá đã nhập" else if (c.is_shop) "Đang là Shop báo giá" else "Đang ở Hộp thư",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = BrandColors.Muted,
                                         )
@@ -149,7 +144,7 @@ private fun ShopPriceReady(onOpenConv: (Long) -> Unit) {
                                     )
                                 }
                                 val key = TelegramDismissal.key(c.app_pkg, c.title)
-                                if (key != null) {
+                                if (key != null && !c.thread_key.startsWith("export:")) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Checkbox(
                                             checked = key in hidden,
@@ -276,8 +271,8 @@ private fun ShopPriceReady(onOpenConv: (Long) -> Unit) {
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
-                    if (realCount > 0) "$realCount mục đã có giá · ưu tiên rẻ nhất / đơn vị"
-                    else "Chọn món muốn mua — tự gom từ bot Telegram",
+                    if (realCount > 0) "$realCount mục có giá · so theo đơn vị"
+                    else "Nhập lịch sử hoặc dán báo giá từ bot",
                     style = MaterialTheme.typography.labelMedium,
                     color = if (realCount > 0) BrandColors.Emerald else BrandColors.Muted,
                 )
@@ -296,6 +291,11 @@ private fun ShopPriceReady(onOpenConv: (Long) -> Unit) {
                 modifier = Modifier.padding(bottom = 6.dp),
             )
         }
+
+        if (offers.isNotEmpty() && offers.all { it.source_message.startsWith("demo_") }) {
+            Text("Đang xem dữ liệu mẫu", color = BrandColors.Muted, style = MaterialTheme.typography.labelMedium)
+        }
+        TelegramImport()
 
         OutlinedTextField(
             value = query,
@@ -389,7 +389,7 @@ private fun CategoryCard(
                     )
                 } else {
                     Text(
-                        "Đang chờ shop Telegram nhắn báo giá mới...",
+                        if (group.offers.isEmpty()) "Chưa có báo giá" else "Tất cả đã hết hàng",
                         style = MaterialTheme.typography.bodySmall,
                         color = BrandColors.Muted,
                     )
@@ -433,7 +433,7 @@ private fun ShopCategoryDetail(
                 )
                 Text(
                     if (category.shopCount > 0) "${category.shopCount} shop · rẻ nhất / đơn vị · bấm tên shop sang Telegram"
-                    else "Chưa có tin báo giá mới",
+                    else if (category.offers.isEmpty()) "Chưa có tin báo giá mới" else "Tất cả đã hết hàng",
                     style = MaterialTheme.typography.labelSmall,
                     color = BrandColors.Muted,
                 )
@@ -449,6 +449,9 @@ private fun ShopCategoryDetail(
             )
         }
 
+        if (category.offers.any { it.price_display.startsWith("$") }) {
+            Text("Quy đổi ước tính 1 USD ≈ 25.500đ", style = MaterialTheme.typography.bodySmall)
+        }
         Spacer(Modifier.height(6.dp))
 
         if (category.offers.isEmpty()) {
@@ -465,7 +468,7 @@ private fun ShopCategoryDetail(
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        "App chỉ bắt được thông báo MỚI kể từ khi bật quyền (Android không cho đọc ngược tin cũ trong Telegram). Mẹo: hãy Bỏ tắt tiếng (Unmute) các bot shop trong Telegram và đặt Âm thanh = Không — điện thoại vẫn im lặng mà app vẫn gom đủ 100% báo giá!",
+                        "Quay lại danh mục để nhập result.json hoặc dán giá. Với tin mới, bật thông báo và xem trước nội dung cho shop trong Telegram.",
                         style = MaterialTheme.typography.bodySmall,
                         color = BrandColors.Muted,
                     )

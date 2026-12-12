@@ -71,9 +71,22 @@ object ShopPriceParser {
         Regex("\\b(?:openai|gpt|chatgpt)\\s*api\\b|\\bopenai\\b.*\\b(?:credit|tier|balance)\\b", RegexOption.IGNORE_CASE) to "OpenAI API",
         Regex("\\bopenrouter(?:\\s*api)?\\b", RegexOption.IGNORE_CASE) to "OpenRouter API",
         Regex("\\bgemini\\s*api\\b", RegexOption.IGNORE_CASE) to "Gemini API",
+        Regex("""\b(?:chat\s*)?gpt\s*(?:pro)\b""") to "ChatGPT Pro",
+        Regex("""\b(?:chat\s*)?gpt\s*(?:business|team)\b""") to "ChatGPT Business",
+        Regex("""\b(?:chat\s*)?gpt\s*go\b""") to "ChatGPT Go",
+        Regex("""\bclaude\s*max\s*(?:20\s*x|x\s*20)\b""") to "Claude Max 20x",
+        Regex("""\bclaude\s*max\s*(?:5\s*x|x\s*5)\b""") to "Claude Max 5x",
+        Regex("""\bclaude\s*max\b""") to "Claude Max",
+        Regex("""\bclaude\s*team\b""") to "Claude Team",
+        Regex("""\bcursor\s*ultra\b""") to "Cursor Ultra",
+        Regex("""\bcursor\s*pro(?:\+|\s+plus\b)""") to "Cursor Pro Plus",
+        Regex("""\b(?:gemini|google ai)\s*ultra\b""") to "Gemini Ultra",
+        Regex("""\b(?:gemini|google ai)\s*pro\b""") to "Gemini Pro",
+        Regex("""\b(?:chat\s*)?gpt\s*plus\b""") to "ChatGPT Plus",
         Regex("\\bspotify\\b", RegexOption.IGNORE_CASE) to "Spotify",
-        Regex("\\bchat\\s*gpt\\b", RegexOption.IGNORE_CASE) to "ChatGPT Plus",
-        Regex("\\bclaude\\b", RegexOption.IGNORE_CASE) to "Claude Pro",
+        Regex("\\bchat\\s*gpt\\b", RegexOption.IGNORE_CASE) to "ChatGPT",
+        Regex("""\bclaude\s*pro\b""") to "Claude Pro",
+        Regex("\\bclaude\\b", RegexOption.IGNORE_CASE) to "Claude",
         Regex("\\bcursor\\b", RegexOption.IGNORE_CASE) to "Cursor Pro",
         Regex("\\bwindsurf\\b", RegexOption.IGNORE_CASE) to "Windsurf Pro",
         Regex("\\bgithub\\s*copilot\\b|\\bcopilot\\s*pro\\b", RegexOption.IGNORE_CASE) to "GitHub Copilot",
@@ -97,7 +110,7 @@ object ShopPriceParser {
     )
 
     private val durationRe = Regex(
-        "\\b(\\d{1,2})\\s*(thang|th|m|mo|month|months|nam|y|yr|year|years|ngay|day|days)\\b|" +
+        "\\b(\\d{1,3})\\s*(thang|th|m|mo|month|months|nam|y|yr|year|years|ngay|day|days)\\b|" +
             "\\b(vinh vien|lifetime|tron doi)\\b",
         RegexOption.IGNORE_CASE,
     )
@@ -109,7 +122,7 @@ object ShopPriceParser {
 
     // Bat gia ban: VND (uu tien khi co ca credit USD lan gia VND!), USD/USDT
     private val usdPrefixRe = Regex("\\$\\s*(\\d+(?:[.,]\\d{1,2})?)")
-    private val usdSuffixRe = Regex("\\b(\\d+(?:[.,]\\d{1,2})?)\\s*(?:\\$|usd|usdt)\\b", RegexOption.IGNORE_CASE)
+    private val usdSuffixRe = Regex("\\b(\\d+(?:[.,]\\d{1,2})?)\\s*(?:\\$(?!\\w)|usdt?\\b)", RegexOption.IGNORE_CASE)
     private val vndTrShortRe = Regex("\\b(\\d+)\\s*tr\\s*(\\d{1,2})\\b", RegexOption.IGNORE_CASE)
     private val vndTrRe = Regex("\\b(\\d+(?:[.,]\\d{1,2})?)\\s*(?:tr|trieu)\\b", RegexOption.IGNORE_CASE)
     private val vndKRe = Regex("\\b(\\d+(?:[.,]\\d{1,2})?)\\s*k\\b", RegexOption.IGNORE_CASE)
@@ -139,50 +152,64 @@ object ShopPriceParser {
         return u.takeIf { it.length >= 4 }
     }
 
+    private val planPrefix = Regex("""\b(?:gia|price|goi|plan|thang|nam|ngay)\b""")
+    private val perMonth = Regex("""(?:/|per\s+)\s*(?:thang|month|mo|th)\b""")
+    private val perYear = Regex("""(?:/|per\s+)\s*(?:nam|year|yr)\b""")
+    private val separator = Regex("""[;|•]""")
+    private val unrelated = Regex("""\b(?:stk|so du|nap tien|rut tien|ma don|don hang|chuyen khoan|balance remaining|payment received)\b""")
+    private val sharing = Regex("""\b(?:share|shared|dung chung|dung ghep)\b""")
+    private val privatePlan = Regex("""\b(?:private|dung rieng|ca nhan)\b""")
+
+    fun hasProduct(text: String) = detectCategoryInText(text) != null
+    fun isPlanLabel(text: String): Boolean {
+        val f = Folding.fold(text)
+        return durationRe.containsMatchIn(f) || planPrefix.containsMatchIn(f)
+    }
+
     fun looksLikeShop(pkg: String, title: String, body: String): Boolean {
         if (!isTelegram(pkg)) return false
         val fTitle = Folding.fold(title)
-        val fBody = Folding.fold(body)
+        val fBody = Folding.fold(body).replace("₫", "d")
         val hasPrice = parseVndPrice(fBody) != null || parseUsdPrice(fBody) != null
         if (!hasPrice) return false
-        return shopTitleCueRe.containsMatchIn(fTitle) || shopBodyCueRe.containsMatchIn(fBody)
+        return hasProduct(body) || hasProduct(title) ||
+            shopTitleCueRe.containsMatchIn(fTitle) || shopBodyCueRe.containsMatchIn(fBody)
     }
 
-    fun parseOffers(body: String, convTitle: String = ""): List<ParsedShopOffer> {
+    // Only known products in automatic scans. Explicitly selected shops can use custom labels.
+    fun parseOffers(body: String, convTitle: String = "", knownOnly: Boolean = false): List<ParsedShopOffer> {
         val globalUser = extractUsername(body) ?: extractUsername(convTitle)
-        val lines = body.lines().map { it.trim() }.filter { it.length >= 3 }
         val results = mutableListOf<ParsedShopOffer>()
-
-        // Theo doi tieu de san pham o dong truoc (vd dong 1: "🎵 SPOTIFY PREMIUM", dong 2: "1 thang - 30k")
-        var currentHeaderCategory: String? = detectCategoryInText(convTitle)
-
-        for (line in lines) {
-            val foldedLine = Folding.fold(line)
-            val lineCat = detectCategoryInText(line)
-            val hasPrice = parseVndPrice(foldedLine) != null || parseUsdPrice(foldedLine) != null
-
-            if (lineCat != null && !hasPrice) {
-                currentHeaderCategory = lineCat
-                continue
-            }
-            if (lineCat != null && hasPrice) {
-                currentHeaderCategory = lineCat
-            }
-
-            val offer = parseSingleLine(line, globalUser, currentHeaderCategory)
-            if (offer != null) {
+        var header = detectCategoryInText(convTitle)
+        var headerPlan = ""
+        for (raw in body.lineSequence()) {
+            val line = raw.trim().replace('\u00a0', ' ').replace("₫", "đ")
+            if (line.isBlank()) continue
+            val pieces = separator.split(line)
+            // Keep "Claude Pro | 1 tháng | 120k" together, split independent priced columns.
+            val rows = if (pieces.size > 1 && pieces.count { hasPrice(Folding.fold(it)) } > 1 &&
+                !(line.contains('$') && Folding.fold(line).contains("credit"))) pieces else listOf(line)
+            for (piece in rows) {
+                val row = piece.trim()
+                val folded = Folding.fold(row)
+                if (unrelated.containsMatchIn(folded)) continue
+                val cat = detectCategoryInText(row)
+                val priced = hasPrice(folded)
+                if (cat != null) {
+                    header = cat
+                    headerPlan = if (!priced) folded else ""
+                }
+                if (!priced || (knownOnly && header == null)) continue
+                if (cat == null && knownOnly && !isPlanLabel(row) && !folded.contains("credit") &&
+                    !Regex("""^[\s\p{So}*+>\-:$\d]""").containsMatchIn(folded)) continue
+                val offer = parseSingleLine(row, globalUser, header, headerPlan) ?: continue
                 results += offer
-                if (results.size >= 15) break
             }
         }
-
-        if (results.isEmpty()) {
-            val single = parseSingleLine(lines.joinToString(" · "), globalUser, currentHeaderCategory)
-            if (single != null) results += single
-        }
-
-        return results.distinctBy { "${it.productKey}|${it.priceVnd}|${it.unitPriceVnd}" }
+        return results.distinctBy { listOf(it.productKey, it.planDuration, it.priceVnd, it.unitLabel) }
     }
+
+    private fun hasPrice(text: String) = parseVndPrice(text) != null || parseUsdPrice(text) != null
 
     private fun detectCategoryInText(raw: String): String? {
         if (raw.isBlank()) return null
@@ -196,6 +223,7 @@ object ShopPriceParser {
         rawLine: String,
         fallbackUser: String?,
         inheritedCategory: String? = null,
+        headerPlan: String = "",
     ): ParsedShopOffer? {
         val folded = Folding.fold(rawLine)
 
@@ -211,10 +239,11 @@ object ShopPriceParser {
         if (vndPrice != null) {
             price = vndPrice
             val creditVal = parseCreditUsdAmount(folded)
-            if (creditVal != null && creditVal > 0.0 && (isApiLine || folded.contains("credit") || folded.contains("$"))) {
+            if (creditVal != null && creditVal > 0.0 && isApiLine) {
                 apiCreditUsd = creditVal
             }
         } else if (usdPrice != null) {
+            if (isApiLine && (folded.contains("credit") || folded.contains("balance"))) return null
             price = usdPrice
         } else {
             return null
@@ -222,7 +251,7 @@ object ShopPriceParser {
 
         if (price.first < 1_000L || price.first > 500_000_000L) return null
 
-        val durationInfo = parseDurationInfo(folded)
+        val durationInfo = parseDurationInfo(folded) ?: parseDurationInfo(headerPlan)
         val stock = when {
             outOfStockRe.containsMatchIn(folded) -> "Hết hàng"
             inStockRe.containsMatchIn(folded) -> "Còn hàng"
@@ -234,11 +263,16 @@ object ShopPriceParser {
         val directCat = categoryRules.firstNotNullOfOrNull { (re, label) ->
             if (re.containsMatchIn(folded)) label else null
         }
-        val categoryName = directCat
+        val baseCategory = directCat
             ?: inheritedCategory
             ?: extractFallbackProductName(rawLine).take(48)
 
-        if (categoryName.length < 2) return null
+        if (baseCategory.length < 2) return null
+        val categoryName = when {
+            sharing.containsMatchIn(folded) || sharing.containsMatchIn(headerPlan) -> "$baseCategory · Dùng chung"
+            privatePlan.containsMatchIn(folded) || privatePlan.containsMatchIn(headerPlan) -> "$baseCategory · Cá nhân"
+            else -> baseCategory
+        }
 
         val productKey = Folding.fold(categoryName)
             .replace(Regex("[^a-z0-9]+"), " ")
@@ -338,7 +372,11 @@ object ShopPriceParser {
     }
 
     private fun parseDurationInfo(folded: String): DurationInfo? {
-        val m = durationRe.find(folded) ?: return null
+        val m = durationRe.find(folded) ?: return when {
+            perMonth.containsMatchIn(folded) -> DurationInfo("1 tháng", 1.0)
+            perYear.containsMatchIn(folded) -> DurationInfo("1 năm", 12.0)
+            else -> null
+        }
         if (m.groupValues[3].isNotBlank()) return DurationInfo("Vĩnh viễn", null)
         val n = m.groupValues[1].toIntOrNull() ?: return null
         if (n <= 0) return null
