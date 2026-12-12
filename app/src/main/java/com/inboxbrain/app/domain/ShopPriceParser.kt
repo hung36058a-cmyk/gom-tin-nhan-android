@@ -253,6 +253,14 @@ object ShopPriceParser {
             } || lines.drop(index + 1).any { hasProduct(it) && hasPrice(Folding.fold(it)) })) return null
         val title = (before.lastOrNull { productLabel.containsMatchIn(Folding.fold(it)) }
             ?: before.lastOrNull { hasProduct(it) })?.trim() ?: return emptyList()
+        return stockQuote(title, tag.groupValues[1], user, count, folded,
+            (title.take(145) + " · " + lines[index].trim()).take(200))
+    }
+
+    // A bot's selection and restock alert must use the same plan key, including quota and payment method.
+    private fun stockQuote(
+        title: String, price: String?, user: String?, count: String?, folded: String, original: String,
+    ): List<ParsedShopOffer> {
         val category = detectCategoryInText(title) ?: return emptyList()
         val plan = Folding.fold(title).replace(warranty, "")
         val name = buildString {
@@ -264,7 +272,8 @@ object ShopPriceParser {
             if (education.containsMatchIn(plan)) append(" · Edu")
             quota.find(plan)?.let { append(" · " + it.value.replace(" ", "")) }
         }
-        val offer = parseSingleLine(tag.groupValues[1], user, name, plan) ?: return emptyList()
+        val offer = parseSingleLine(price.orEmpty(), user, name, plan, soldNotice = price == null)
+            ?: return emptyList()
         val empty = count?.none { it in '1'..'9' } == true || reportsSoldOut(folded)
         val option = when {
             Regex("""\bupi\b""").containsMatchIn(plan) -> "UPI"
@@ -280,7 +289,7 @@ object ShopPriceParser {
                 count != null || inStockRe.containsMatchIn(folded) -> "Còn hàng"
                 else -> ""
             },
-            rawLine = (title.take(145) + " · " + lines[index].trim()).take(200)
+            rawLine = original
         ))
     }
 
@@ -302,10 +311,10 @@ object ShopPriceParser {
                 }.distinct()
             }
         }
-        stockAlert(body, globalUser)?.let { return it }
         // A bot selection may contain a price on the title and a separate stock field.
         // Ignore the product description below it, which can mention other plans or prices.
-        val summary = body.substringBefore("Mô tả:").substringBefore("Description:")
+        val summary = if ("ban da chon" in full) body.substringBefore("Mô tả:").substringBefore("Description:") else body
+        stockAlert(summary, globalUser)?.let { return it }
         val statusText = Folding.fold(summary)
         val count = inventory.find(statusText)?.groupValues?.get(1)
         val soldOut = reportsSoldOut(statusText)
@@ -313,9 +322,17 @@ object ShopPriceParser {
             val title = summary.lines().filter { hasProduct(it) }.singleOrNull()?.trim()
             if (title != null && !unrelated.containsMatchIn(statusText) && !priceTag.containsMatchIn(statusText)) {
                 val label = Folding.fold(title)
+                val split = Regex("""^(.+)\s+[-–—]\s+([0-9$][^\n]*)$""").matchEntire(title)
+                if (split != null && hasPrice(Folding.fold(split.groupValues[2]))) {
+                    return stockQuote(split.groupValues[1], Folding.fold(split.groupValues[2].replace("₫", "đ")),
+                        globalUser, count, statusText, summary.trim().take(200))
+                }
                 val unpriced = !hasPrice(label)
-                if (!unpriced || soldOut) {
-                    val offer = parseSingleLine(title, globalUser, soldNotice = unpriced)
+                if (unpriced && soldOut) {
+                    return stockQuote(title, null, globalUser, count, statusText, summary.trim().take(200))
+                }
+                if (!unpriced) {
+                    val offer = parseSingleLine(title, globalUser)
                     if (offer != null) return listOf(offer.copy(
                         stockStatus = if (soldOut || count?.none { it in '1'..'9' } == true) "Hết hàng" else "Còn hàng",
                         rawLine = summary.trim().take(200)
