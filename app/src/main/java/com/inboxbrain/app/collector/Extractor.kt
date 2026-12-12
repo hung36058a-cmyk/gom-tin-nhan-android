@@ -27,6 +27,18 @@ object Extractor {
         return ThreadNormalizer.splitInlineSender(title, title, body)
     }
 
+    // Telegram may include a priced button as an action on the latest message.
+    // Only read its visible title. Never trigger PendingIntents or reuse it for older rows.
+    internal fun attachPriceActions(rows: List<Extracted>, labels: List<String>): List<Extracted> {
+        val last = rows.lastOrNull() ?: return rows
+        if (last.collapsed || last.isOutgoing || !ShopPriceParser.isTelegram(last.pkg)) return rows
+        val prices = labels.map { it.trim() }.filter {
+            ShopPriceParser.isPriceButton(it) && it !in last.body
+        }.distinct()
+        if (prices.isEmpty()) return rows
+        return rows.dropLast(1) + last.copy(body = (listOf(last.body) + prices).joinToString("\n"))
+    }
+
     @Suppress("DEPRECATION")
     fun extract(
         selfPkg: String,
@@ -53,6 +65,10 @@ object Extractor {
         if (isGroupSummary && !isTele) {
             return emptyList()
         }
+
+        fun withPrices(rows: List<Extracted>) =
+            if (isTele && !isGroupSummary) attachPriceActions(rows,
+                n.actions?.mapNotNull { it.title?.toString() }.orEmpty()) else rows
 
         // 1) MessagingStyle: dung API chinh chu getMessagesFromBundleArray (API 28+)
         //    Truoc day ep kieu truc tiep as? MessagingStyle.Message luon tra rong vi Android dong goi Bundle[]!
@@ -92,7 +108,7 @@ object Extractor {
                     collapsed = false,
                 )
             }
-            if (extracted.isNotEmpty()) return extracted
+            if (extracted.isNotEmpty()) return withPrices(extracted)
         }
 
         // 2) InboxStyle nhieu dong (Gmail, Telegram gom nhieu bot/chat)
@@ -122,7 +138,7 @@ object Extractor {
                     collapsed = collapsedRe.containsMatchIn(split.body),
                 )
             }
-            if (out.isNotEmpty()) return out
+            if (out.isNotEmpty()) return withPrices(out)
         }
 
         // 3) TEXT/BIG_TEXT thong thuong (Zalo, LINE, SMS, Telegram don...)
@@ -134,7 +150,7 @@ object Extractor {
         val collapsed = collapsedRe.containsMatchIn(split.body)
         val isOut = knownSelfName.isNotBlank() &&
             split.sender != null && split.sender.equals(knownSelfName, ignoreCase = true)
-        return listOf(
+        return withPrices(listOf(
             Extracted(
                 pkg = pkg,
                 title = normTitle,
@@ -144,6 +160,6 @@ object Extractor {
                 isOutgoing = isOut,
                 collapsed = collapsed,
             )
-        )
+        ))
     }
 }

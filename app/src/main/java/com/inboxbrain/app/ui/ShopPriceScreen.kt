@@ -24,6 +24,7 @@ import com.inboxbrain.app.collector.NotificationActionCache
 import com.inboxbrain.app.core.Folding
 import com.inboxbrain.app.core.Graph
 import com.inboxbrain.app.core.Prefs
+import com.inboxbrain.app.core.NotiDiag
 import com.inboxbrain.app.collector.TelegramDismissal
 import com.inboxbrain.app.data.db.Conversation
 import com.inboxbrain.app.data.db.ShopOffer
@@ -153,7 +154,7 @@ private fun ShopPriceReady(onOpenConv: (Long) -> Unit) {
                                     )
                                 }
                                 val key = TelegramDismissal.key(c.app_pkg, c.title)
-                                if (key != null && !c.thread_key.startsWith("export:")) {
+                                if (key != null) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Checkbox(
                                             checked = key in hidden,
@@ -304,6 +305,7 @@ private fun ShopPriceReady(onOpenConv: (Long) -> Unit) {
         if (offers.isNotEmpty() && offers.all { it.source_message.startsWith("demo_") }) {
             Text("Đang xem dữ liệu mẫu", color = BrandColors.Muted, style = MaterialTheme.typography.labelMedium)
         }
+        TelegramLiveStatus(offers)
         TelegramImport()
         if (offers.isNotEmpty()) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -437,7 +439,10 @@ private fun ShopCategoryDetail(
         else -> duration
     }
     val terms = category.offers.map { term(it) }.distinct().sortedBy { it != "1 tháng / 30 ngày" }
-    var selectedTerm by remember(category.productKey, terms) { mutableStateOf<String?>(null) }
+    var selectedTerm by remember(category.productKey) { mutableStateOf<String?>(null) }
+    LaunchedEffect(terms) {
+        if (selectedTerm != null && terms.none { it == selectedTerm }) selectedTerm = null
+    }
     val visible = category.offers.filter { selectedTerm == null || term(it) == selectedTerm }
     val sellers = visible.filter { it.stock_status != "Hết hàng" }.map { ShopRanking.seller(it) }.distinct().size
     Column(Modifier.fillMaxSize()) {
@@ -654,4 +659,52 @@ private fun SellerRankCard(
             }
         }
     }
+}
+
+@Composable
+private fun TelegramLiveStatus(rows: List<SourcedOffer>) {
+    val diag by NotiDiag.state.collectAsState()
+    val ctx = LocalContext.current
+    val enabled = Prefs.isAppEnabled(ctx, "org.telegram.messenger")
+    val latest = remember(rows) {
+        rows.asSequence().filter {
+            !it.source_key.startsWith("export:") && !it.source_message.startsWith("demo_") &&
+                ShopPriceParser.isTelegram(it.offer.pkg)
+        }.map { it.offer }.sortedByDescending { it.ts }.take(24).toList()
+    }
+    var expanded by remember { mutableStateOf(false) }
+    val label = when {
+        !enabled -> "Telegram đang tắt trong bộ lọc ứng dụng"
+        !diag.listenerConnected -> "Đang chờ kết nối quyền đọc thông báo"
+        latest.isEmpty() -> "Đang nghe Telegram · Chưa nhận giá qua thông báo"
+        else -> "Giá mới nhất qua Telegram · " + TimeFormat.fullTime(latest.first().ts)
+    }
+    Column(Modifier.fillMaxWidth().clickable { expanded = true }.padding(bottom = 8.dp)) {
+        Text(label, color = if (enabled && diag.listenerConnected) BrandColors.Emerald else BrandColors.Muted,
+            style = MaterialTheme.typography.labelMedium)
+        latest.firstOrNull()?.let {
+            Text("${it.shop_name} · ${it.product_name} · ${it.price_display}  ›",
+                style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+    if (expanded) AlertDialog(
+        onDismissRequest = { expanded = false },
+        title = { Text("Giá từ thông báo Telegram") },
+        text = {
+            LazyColumn(Modifier.heightIn(max = 410.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                item {
+                    Text("Chỉ hiện giá đọc được qua thông báo. Tin bị tắt, thiếu nội dung hoặc chỉ có ảnh có thể bị bỏ sót. Để bổ sung, nhập lại lịch sử Telegram.",
+                        style = MaterialTheme.typography.bodySmall)
+                }
+                items(latest, key = { it.id }) { o ->
+                    Column {
+                        Text(o.shop_name + " · " + TimeFormat.fullTime(o.ts), fontWeight = FontWeight.SemiBold)
+                        Text(listOf(o.product_name, o.plan_duration, o.price_display, o.stock_status)
+                            .filter { it.isNotBlank() }.joinToString(" · "), style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { expanded = false }) { Text("Đóng") } }
+    )
 }

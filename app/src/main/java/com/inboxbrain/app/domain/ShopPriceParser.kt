@@ -66,6 +66,8 @@ object ShopPriceParser {
     // Nhom danh muc san pham chuan de bam vao 1 muc (vd Spotify, Claude API, ChatGPT Plus)
     // la gom chung tat ca cac ben ban thu do!
     private val categoryRules: List<Pair<Regex, String>> = listOf(
+        Regex("""\bgrammarly\b""") to "Grammarly",
+        Regex("""\bzoom\s*pro\b""") to "Zoom Pro",
         Regex("""\bapi\b.*\bclaude\b""") to "Claude API",
         Regex("""\bapi\b.*\b(?:chatgpt|codex|openai)\b|\bchatgpt\b.*\bapi\b""") to "OpenAI API",
         Regex("""\bgrok\b.*\bapi\b""") to "Grok API",
@@ -220,16 +222,26 @@ object ShopPriceParser {
     private val buttonPrice = Regex("""(?i)^\s*(.{2,180}?)\s*[-–—:|]\s*(\d+(?:[.,]\d{1,2})?\s*USDT?)\s*\((?:Kho|Stock):\s*([\d,.]+)\)\s*$""")
     private val productLabel = Regex("""(?:^|\s)san pham\s*[:：]""")
 
+    private val inlineField = Regex("""(?i)[ \t]+(?=(?:[^\p{L}\p{N}\s]{0,6}[ \t]*)?(?:thêm|added|tồn kho(?: hiện tại)?|kho hiện tại|tổng còn|current stock|stock|giá(?: bán)?|price)[ \t]*[:：])""")
+    private val receipt = Regex("""\b(?:don hang hoan tat|purchase complete|thanh toan thanh cong|ma don hang|payment received)\b|khach hang\s*:""")
+    private val restockOnly = Regex("""\b(?:da them|restocked|just added)\b.*\b(?:san pham|products?|items?)\b""")
+
+    fun isPriceButton(label: String) = buttonPrice.matches(label.trim())
+
     // A stock alert has one labelled selling price. Numbers in its heading are quotas, never prices.
     private fun stockAlert(body: String, user: String?): List<ParsedShopOffer>? {
-        if ('\n' !in body) return null
-        val folded = Folding.fold(body.replace("₫", "đ"))
-        val count = inventory.find(folded)?.groupValues?.get(1) ?: return null
+        val expanded = inlineField.replace(body, "\n")
+        if ('\n' !in expanded) return null
+        val folded = Folding.fold(expanded.replace("₫", "đ"))
+        val count = inventory.find(folded)?.groupValues?.get(1)
         val tag = priceTag.findAll(folded).singleOrNull() ?: return null
         if (unrelated.containsMatchIn(folded)) return emptyList()
         val index = folded.take(tag.range.first).count { it == '\n' }
-        val lines = body.lines()
+        val lines = expanded.lines()
         val before = lines.take(index)
+        if (count == null && (before.none { hasProduct(it) } || before.any {
+                hasProduct(it) && hasPrice(Folding.fold(it)) && !quota.containsMatchIn(Folding.fold(it))
+            } || lines.drop(index + 1).any { hasProduct(it) && hasPrice(Folding.fold(it)) })) return null
         val title = (before.lastOrNull { productLabel.containsMatchIn(Folding.fold(it)) }
             ?: before.lastOrNull { hasProduct(it) })?.trim() ?: return emptyList()
         val category = detectCategoryInText(title) ?: return emptyList()
@@ -244,7 +256,7 @@ object ShopPriceParser {
             quota.find(plan)?.let { append(" · " + it.value.replace(" ", "")) }
         }
         val offer = parseSingleLine(tag.groupValues[1], user, name, plan) ?: return emptyList()
-        val empty = count.none { it in '1'..'9' } || outOfStockRe.containsMatchIn(folded)
+        val empty = count?.none { it in '1'..'9' } == true || outOfStockRe.containsMatchIn(folded)
         val option = when {
             Regex("""\bupi\b""").containsMatchIn(plan) -> "UPI"
             Regex("""\bpix(?:pay)?\b""").containsMatchIn(plan) -> "PIX"
@@ -254,13 +266,19 @@ object ShopPriceParser {
         }
         return listOf(offer.copy(
             planDuration = if (option.isBlank()) offer.planDuration else offer.planDuration.ifBlank { "Chưa rõ hạn" } + " · " + option,
-            stockStatus = if (empty) "Hết hàng" else "Còn hàng",
+            stockStatus = when {
+                empty -> "Hết hàng"
+                count != null || inStockRe.containsMatchIn(folded) -> "Còn hàng"
+                else -> ""
+            },
             rawLine = (title.take(145) + " · " + lines[index].trim()).take(200)
         ))
     }
 
     // Only known products in automatic scans. Explicitly selected shops can use custom labels.
     fun parseOffers(body: String, convTitle: String = "", knownOnly: Boolean = false): List<ParsedShopOffer> {
+        val full = Folding.fold(body)
+        if (knownOnly && receipt.containsMatchIn(full)) return emptyList()
         val globalUser = extractUsername(body) ?: extractUsername(convTitle)
         if (body.contains("USD", ignoreCase = true) && body.contains('(')) {
             val normalized = body.lines().map { buttonPrice.matchEntire(it) }
@@ -276,6 +294,9 @@ object ShopPriceParser {
             }
         }
         stockAlert(body, globalUser)?.let { return it }
+        if (knownOnly && restockOnly.containsMatchIn(full) && !full.contains("gia:") &&
+            !full.contains("price:") && !full.contains('$') && !full.contains("usd") &&
+            !full.contains("vnd") && !Regex("""\d\s*[đ₫]""").containsMatchIn(body)) return emptyList()
         val results = mutableListOf<ParsedShopOffer>()
         var header = detectCategoryInText(convTitle)
         var headerPlan = ""

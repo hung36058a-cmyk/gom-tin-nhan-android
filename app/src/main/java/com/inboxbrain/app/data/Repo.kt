@@ -36,13 +36,17 @@ class Repo(private val db: InboxDb) {
         val looksShop = !e.isOutgoing && !e.collapsed && ShopPriceParser.looksLikeShop(e.pkg, normTitle, e.body)
         val parsedOffers = if (looksShop) ShopPriceParser.parseOffers(e.body, normTitle, knownOnly = true) else emptyList()
         // Chi tu dong chuyen sang Shop khi thuc su boc duoc >= 1 san pham/gia -> khong bao gio bi an mat tin!
-        val autoShop = looksShop && parsedOffers.isNotEmpty()
+        val pricedShop = looksShop && parsedOffers.isNotEmpty()
         val detectedUser = ShopPriceParser.extractUsername(e.body)
             ?: ShopPriceParser.extractUsername(normTitle)
             ?: ""
 
         db.withTransaction {
             val existingId = dao.findConv(e.pkg, tk)
+            // Keep inventory-only alerts from selected shops out of personal unread counts.
+            val autoShop = pricedShop || (existingId == null && !e.isOutgoing && !e.collapsed &&
+                ShopPriceParser.isTelegram(e.pkg) && normTitle != e.pkg &&
+                dao.importedShopCount(e.pkg, normTitle) == 1)
             val convId = existingId ?: dao.insertConversation(
                 Conversation(
                     app_pkg = e.pkg,

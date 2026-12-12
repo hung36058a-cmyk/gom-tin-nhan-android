@@ -20,6 +20,9 @@ interface InboxDao {
     @Query("SELECT id FROM conversations WHERE app_pkg = :pkg AND thread_key = :tk LIMIT 1")
     suspend fun findConv(pkg: String, tk: String): Long?
 
+    @Query("SELECT COUNT(*) FROM conversations WHERE app_pkg = :pkg AND title = :title AND is_shop = 1 AND thread_key LIKE 'export:%'")
+    suspend fun importedShopCount(pkg: String, title: String): Int
+
     @Query("SELECT * FROM conversations WHERE id = :id LIMIT 1")
     suspend fun getConversation(id: Long): Conversation?
 

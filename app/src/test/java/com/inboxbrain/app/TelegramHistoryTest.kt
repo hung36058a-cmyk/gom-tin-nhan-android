@@ -12,6 +12,24 @@ import org.junit.Test
 
 class TelegramHistoryTest {
     @Test
+    fun liveTelegramQuotesKeepTheirSourceAndDoNotCountReceipts() {
+        val flat = ShopPriceParser.parseOffers("Zoom Pro 3 tháng Thêm: 2 Tồn kho: 8 Giá: 360.000đ", knownOnly = true).single()
+        assertEquals(120_000L, flat.unitPriceVnd)
+        val alert = ShopPriceParser.parseOffers("Hàng mới\nGrammarly 1 tháng\nGiá: 61.000đ", knownOnly = true).single()
+        assertEquals("", alert.stockStatus)
+        assertEquals("Grammarly", alert.productName)
+        assertTrue(ShopPriceParser.parseOffers("Đơn hàng hoàn tất\nCanva Pro 60k", knownOnly = true).isEmpty())
+        val m = com.inboxbrain.app.collector.Extracted("org.telegram.messenger", "Sample", "Sample", "Stock", 10, false, false)
+        val label = "Suno Pro 1 Month - 2.5 USDT (Kho: 5)"
+        val out = Extractor.attachPriceActions(listOf(m, m), listOf("Reply", label, label))
+        assertEquals(m, out.first())
+        assertEquals("Stock\n$label", out.last().body)
+        assertEquals(63_750L, ShopPriceParser.parseOffers(out.last().body, knownOnly = true).single().priceVnd)
+        val other = m.copy(pkg = "other")
+        assertEquals(other, Extractor.attachPriceActions(listOf(other), listOf(label)).single())
+    }
+
+    @Test
     fun readsStockOnButtonsAndDualCurrencyChannel() {
         val dual = ShopPriceParser.parseOffers("Canva Pro 1 tháng\nGiá: 89.000đ • $3.50\nTổng còn: 0").single()
         assertEquals(89_000L, dual.priceVnd)
