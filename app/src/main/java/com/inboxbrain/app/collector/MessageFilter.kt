@@ -10,7 +10,7 @@ object MessageFilter {
         "promo", "recommendation", "sys", "err", "status", "workout", "location_sharing"
     )
     val musicPackages = setOf(
-        "com.spotify.music", "com.google.android.apps.youtube.music", "com.google.android.youtube",
+        "com.maxrave.simpmusic", "com.spotify.music", "com.google.android.apps.youtube.music", "com.google.android.youtube",
         "com.apple.android.music", "com.sec.android.app.music", "com.zing.mp3",
         "com.nct.android", "com.soundcloud.android", "org.videolan.vlc"
     )

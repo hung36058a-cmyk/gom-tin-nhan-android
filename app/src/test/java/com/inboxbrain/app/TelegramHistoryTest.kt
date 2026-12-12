@@ -79,6 +79,7 @@ class TelegramHistoryTest {
         assertFalse(accept(style = "DecoratedMediaCustomViewStyle"))
         assertFalse(accept(style = "MediaStyle"))
         assertFalse(accept(pkg = "com.spotify.music"))
+        assertFalse(accept(pkg = "com.maxrave.simpmusic", category = "msg", messages = true))
         assertFalse(accept(category = "progress"))
         assertFalse(accept(pkg = "com.generic.unknown"))
         assertTrue(accept())
