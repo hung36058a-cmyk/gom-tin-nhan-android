@@ -20,7 +20,7 @@ small{display:block}.best{color:#007458}.sold{opacity:.66}.pill{border-radius:99
 </style>
 <main>
 <header><h1>So giá SaaS</h1><span class="pill">Xử lý trên máy</span></header>
-<p>So giá mới nhất theo từng shop và thời hạn. Giá USD tạm tính theo 25.500đ.</p>
+<p>So giá mới nhất theo từng shop và thời hạn. Giá USD/USDT tạm tính theo 25.500đ. Tồn kho và bảo hành theo nội dung lúc đăng.</p>
 <section>
 <div class="row"><label class="button">Chọn tệp Telegram JSON<input id="pick" type="file" multiple accept=".json,application/json"></label><button id="reset">Xóa phiên</button></div>
 <details><summary>Cách lấy lịch sử Telegram</summary>
@@ -33,7 +33,7 @@ small{display:block}.best{color:#007458}.sold{opacity:.66}.pill{border-radius:99
 <p id="log" role="status">Chưa có dữ liệu.</p>
 </section>
 <div class="row"><input type="search" id="q" placeholder="Tìm gói hoặc shop" aria-label="Tìm gói hoặc shop">
-<select id="filter" aria-label="Lọc theo shop"><option value="">Tất cả shop</option></select></div>
+<select id="filter" aria-label="Lọc theo shop"><option value="">Tất cả shop</option></select><select id="term" aria-label="Kỳ hạn"><option value="">Mọi kỳ hạn</option><option value="1">1 tháng / 30 ngày</option><option value="7">7 ngày</option><option value="3">3 tháng</option><option value="6">6 tháng</option><option value="12">1 năm / 12 tháng</option></select><label><input id="fresh" type="checkbox"> 7 ngày qua</label></div>
 <div id="results"></div>
 <p id="empty">Chọn lịch sử hoặc dán giá để bắt đầu.</p>
 </main>
@@ -51,7 +51,52 @@ const products = [
   ...['Canva Pro','CapCut Pro','Gemini','Spotify','Netflix','Perplexity Pro','YouTube Premium','GitHub Copilot','Telegram Premium','Adobe','Notion','Midjourney','Figma','Grok','ElevenLabs','Windsurf','VPN','Microsoft 365','Duolingo','Discord Nitro'].map(n=>[new RegExp('\\b'+n.replace(/ (Pro|Premium)$/,'').toLowerCase()+'\\b'),n])
 ];
 function rich(t){return Array.isArray(t)?t.map(rich).join(''):typeof t==='string'?t:t?.type==='strikethrough'?'':String(t?.text||'')}
+function alertRow(text){
+  const clean=fold(text),lines=text.split(/\r?\n/);
+  const stock=clean.match(/(?:ton kho(?: hien tai)?|kho hien tai|tong con|stock|available|so luong con lai)\s*[:：]\s*([\d,.]+)/);
+  const prices=lines.map((l,i)=>[i,l.match(/(?:giá(?: bán)?|price)\s*[:：]\s*(\$\s*[\d.,]+|[\d.,]+\s*(?:đ|₫|vnd|usdt?|k))/i)]).filter(a=>a[1]);
+  const button=lines.map(l=>l.match(/^(.+?)\s*[-–—:|]\s*(\d+(?:[.,]\d{1,2})?\s*USDT?)\s*\((?:Kho|Stock):\s*([\d,.]+)\)\s*$/i)).find(Boolean);
+  if(!button&&(!stock||prices.length!==1))return null;
+  if(/khach hang:|ma don:|thanh toan:|payment received|don hang hoan tat/.test(clean))return [];
+  const title=button?button[1]:lines.slice(0,prices[0][0]).filter(l=>l.trim()&&!/(?:kho|kho hien tai|tong con|stock|them|added|available|so luong con lai)\s*[:：]/.test(fold(l))).at(-1);
+  if(!title)return [];
+  const money=button?button[2]:prices[0][1][1],count=button?button[3]:stock[1];
+  const value=money.replace(/[^\d.,]/g,''),price=Math.round(/usd|\$/i.test(money)?Number(value.replace(',','.'))*25500:/k/i.test(money)?Number(value.replace(',','.'))*1000:Number(value.replace(/[.,]/g,'')));
+  if(!Number.isFinite(price)||price<1000||price>500000000)return [];
+  const f=fold(title.normalize('NFKC')).replace(/\b(?:bh|bao hanh|warranty)\s*[:\-]?\s*\d+\s*(?:ngay|thang|days?|months?|[dh])\b|\b\d+[- ](?:day|hour)s? warranty\b/g,'');
+  const categories=[
+    [/api.*claude/,'Claude API'],[/api.*(?:codex|gpt)|chatgpt.*api/,'OpenAI API'],[/grok.*api/,'Grok API'],
+    [/gpt.*trial/,'ChatGPT Trial'],[/gemini\s*(?:ai\s*)?plus/,'Gemini Plus'],[/cap\s*cut.*team/,'CapCut Team'],[/canva.*business/,'Canva Business'],
+    [/grok\s*super|super\s*grok/,'SuperGrok'],[/grok\s*premium/,'Grok Premium'],[/grok\s*plus/,'Grok Plus'],
+    [/express\s*vpn/,'ExpressVPN'],[/nord\s*vpn/,'NordVPN'],[/surfshark/,'Surfshark'],
+    [/higg(sfield)?\b/,'Higgsfield'],[/\b(?:office|microsoft|o)\s*365/,'Microsoft 365'],
+    ...['Wink','Meitu','Xingtu','Kling','Dreamina','HeyGen','Runway','Suno','Muse AI','Freepik','Gamma AI','Wispr Flow','Turnitin','Skillshare','OpenArt'].map(x=>[new RegExp('\\b'+x.toLowerCase()+'\\b'),x]),
+    ...products];
+  let product=categories.find(([re])=>re.test(f))?.[1];
+  if(!product)return [];
+  if(/^(Wink|Meitu|Xingtu|Kling|Dreamina|Higgsfield|HeyGen|Runway|Suno|Freepik|Gamma AI|Wispr Flow|Surfshark)$/.test(product)){
+    let tier=f.match(/\b(?:s?vip\+?|creator|premium|ultra|team|pro|max|plus|one|standard|basic)(?!\w)/);
+    if(tier)product+=' '+tier[0].toUpperCase();
+  }
+  if(product==='Microsoft 365'&&/\b(admin|owner)\b/.test(f))product+=' Admin';
+  if(/\b(?:cdk|code|link)\b/.test(f))product+=' · Mã/link';
+  if(/\b(?:shared?|dung chung)\b/.test(f))product+=' · Dùng chung';
+  if(/\b(?:private|dung rieng|ca nhan)\b/.test(f))product+=' · Cá nhân';
+  const quota=f.match(/\b\d+(?:[.,]\d+)?(?:k\d*|m|b)?(?:\s*[-–]\s*\d+(?:k\d*)?)?\s*(?:billion tokens?|credits?|cre|tokens?|videos?|gb|tb)\b|\b\d+k\d*(?:\s*[-–]\s*\d+k\d*)?\b/);
+  if(quota)product+=' · '+quota[0];
+  const term=f.match(/\b(\d{1,3})(?:\s*[-–—~]\s*(\d{1,3}))?\s*(thang|th|m|months?|nam|years?|y|ngay|days?|d)\b/);
+  let plan='Chưa rõ hạn',qty=1,unit='gói';
+  if(term&&+term[1]){
+    if(term[2])unit=plan=term[0];
+    else {
+      let n=+term[1],year=/^(nam|y)/.test(term[3]),day=/^(ngay|d)/.test(term[3]);
+      qty=year?n*12:day?n/30:n;plan=n+(year?' năm':day?' ngày':' tháng');unit='tháng';
+    }
+  }
+  return [{product,price,unit,plan,rate:Math.round(price/qty),sold:!/[1-9]/.test(count)||/het hang|sold out|out of stock/.test(clean),line:title.trim().slice(0,150)+' · '+money+' · Kho '+count}];
+}
 function parse(text){
+  const alert=alertRow(text);if(alert)return alert;
   let header='', rows=[];
   const cost=/\b(\d+(?:[.,]\d{1,2})?)\s*(k|trieu|tr)\b|\b(\d{1,3}(?:[.,]\d{3})+)(?:\s*(?:vnd|d|₫))?|\b(\d{4,8})\s*(?:vnd|d|₫)/;
   const usd=/\$\s*(\d+(?:[.,]\d{1,2})?)|\b(\d+(?:[.,]\d{1,2})?)\s*(?:\$|usdt?\b)/;
@@ -95,7 +140,7 @@ function scan(data){
       const text=[rich(m.text||m.text_entities),...(m.inline_bot_buttons||[]).flat().map(rich)].join('\n');
       if(!/\d/.test(text))continue;
       for(const r of parse(text)){
-        const k=JSON.stringify([id,r.product,r.unit,r.plan]),old=out.get(k);
+        const k=JSON.stringify([id,r.product,r.unit,r.plan,r.line.includes(' · Kho ')?fold(r.line.split(' · ')[0]).replace(/^[^a-z0-9]+/,'').trim():'']),old=out.get(k);
         if(!old||old.ts<=ts)out.set(k,{...r,name,id,ts});
       }
     }
@@ -116,13 +161,16 @@ function render(){
   const groups=new Map(),q=fold($('q').value.trim());
   for(const r of all.values()){
     if($('filter').value&&r.id!==$('filter').value||!fold(r.product+' '+r.name+' '+r.line).includes(q))continue;
+    const term=$('term').value;
+    if(term&&!({'1':['1 tháng','30 ngày'],'7':['7 ngày'],'3':['3 tháng'],'6':['6 tháng'],'12':['12 tháng','1 năm']})[term]?.includes(r.plan))continue;
+    if($('fresh').checked&&Date.now()-r.ts>604800000)continue;
     const k=r.product+' · '+r.unit;
     if(!groups.has(k))groups.set(k,[]);
     groups.get(k).push(r);
   }
   $('results').replaceChildren();$('empty').hidden=groups.size>0;
   $('empty').textContent=all.size?'Không tìm thấy gói phù hợp.':'Chọn lịch sử hoặc dán giá để bắt đầu.';
-  for(const [title,rows] of [...groups].sort((a,b)=>b[1].length-a[1].length)){
+  for(const [title,rows] of [...groups].sort((a,b)=>new Set(b[1].map(r=>r.id)).size-new Set(a[1].map(r=>r.id)).size||b[1][0].ts-a[1][0].ts)){
     const card=el('article');card.append(el('h2',title));
     rows.sort((a,b)=>a.sold-b.sold||a.rate-b.rate||b.ts-a.ts).forEach((r,i)=>{
       const row=el('div','','quote'+(r.sold?' sold':'')),left=el('div'),right=el('div');
@@ -148,7 +196,7 @@ $('add').onclick=()=>{
   if(r.out.size){merge(r);$('body').value=$('shop').value=''}
   $('log').textContent=r.out.size?'Đã thêm '+r.out.size+' báo giá theo giờ dán.':'Chưa nhận ra sản phẩm kèm giá.';
 };
-$('q').oninput=$('filter').onchange=render;
-$('reset').onclick=()=>{all.clear();merge({out:[]});$('body').value=$('shop').value='';$('log').textContent='Đã xóa kết quả trong phiên.'};
+$('q').oninput=$('filter').onchange=$('term').onchange=$('fresh').onchange=render;
+$('reset').onclick=()=>{all.clear();$("term").value="";$("fresh").checked=false;merge({out:[]});$('body').value=$('shop').value='';$('log').textContent='Đã xóa kết quả trong phiên.'};
 </script>
 </html>

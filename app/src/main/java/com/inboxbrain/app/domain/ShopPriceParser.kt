@@ -243,7 +243,15 @@ object ShopPriceParser {
         }
         val offer = parseSingleLine(tag.groupValues[1], user, name, plan) ?: return emptyList()
         val empty = count.none { it in '1'..'9' } || outOfStockRe.containsMatchIn(folded)
+        val option = when {
+            Regex("""\bupi\b""").containsMatchIn(plan) -> "UPI"
+            Regex("""\bpix(?:pay)?\b""").containsMatchIn(plan) -> "PIX"
+            Regex("""\bapple\s*pay\b""").containsMatchIn(plan) -> "Apple Pay"
+            Regex("""\b(?:google|gg)\s*pay\b""").containsMatchIn(plan) -> "Google Pay"
+            else -> ""
+        }
         return listOf(offer.copy(
+            planDuration = if (option.isBlank()) offer.planDuration else offer.planDuration.ifBlank { "Chưa rõ hạn" } + " · " + option,
             stockStatus = if (empty) "Hết hàng" else "Còn hàng",
             rawLine = (title.take(145) + " · " + lines[index].trim()).take(200)
         ))
@@ -325,7 +333,8 @@ object ShopPriceParser {
 
         if (vndPrice != null) {
             price = vndPrice
-            val creditVal = if (inheritedCategory?.endsWith("API") == true && headerPlan.isNotBlank()) parseCreditUsdAmount(headerPlan) else parseCreditUsdAmount(folded)
+            val creditVal = parseCreditUsdAmount(folded)
+                ?: if (inheritedCategory?.endsWith("API") == true) parseCreditUsdAmount(headerPlan) else null
             if (creditVal != null && creditVal > 0.0 && isApiLine) {
                 apiCreditUsd = creditVal
             }

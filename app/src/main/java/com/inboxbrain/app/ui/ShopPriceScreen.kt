@@ -417,10 +417,10 @@ private fun ShopCategoryDetail(
     onRescan: () -> Unit,
     onSeedDemo: () -> Unit,
 ) {
-    fun term(o: ShopOffer) = when (o.plan_duration) {
+    fun term(o: ShopOffer) = when (val duration = o.plan_duration.substringBefore(" · ")) {
         "30 ngày", "1 tháng" -> "1 tháng / 30 ngày"
         "" -> "Chưa rõ kỳ hạn"
-        else -> o.plan_duration
+        else -> duration
     }
     val terms = category.offers.map { term(it) }.distinct()
     var selectedTerm by remember(category.productKey, terms) { mutableStateOf<String?>(null) }
