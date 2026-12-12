@@ -143,7 +143,7 @@ interface InboxDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertShopOffer(o: ShopOffer): Long
 
-    @Query("SELECT * FROM shop_offers ORDER BY price_vnd ASC, ts DESC LIMIT 300")
+    @Query("SELECT * FROM shop_offers ORDER BY unit_price_vnd ASC, price_vnd ASC, ts DESC LIMIT 400")
     fun observeShopOffers(): Flow<List<ShopOffer>>
 
     @Query("UPDATE shop_offers SET shop_username = :username WHERE conv_id = :convId")

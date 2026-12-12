@@ -12,6 +12,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -20,10 +21,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import com.inboxbrain.app.collector.NotiCollectorService
 import com.inboxbrain.app.core.Graph
+import com.inboxbrain.app.core.NotiDiag
 import com.inboxbrain.app.data.db.DraftReply
 import com.inboxbrain.app.data.db.ShopOffer
 import com.inboxbrain.app.data.db.TaskItem
@@ -38,10 +44,27 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun Root() {
     val ctx = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var tab by remember { mutableIntStateOf(0) }
     var openedConvId by remember { mutableStateOf<Long?>(null) }
     var granted by remember {
         mutableStateOf(NotificationManagerCompat.getEnabledListenerPackages(ctx).contains(ctx.packageName))
+    }
+
+    // Tu dong kiem tra lai quyen & xin One UI ket noi lai dich vu moi khi quay lai app
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val nowGranted = NotificationManagerCompat.getEnabledListenerPackages(ctx)
+                    .contains(ctx.packageName)
+                granted = nowGranted
+                if (nowGranted && !NotiDiag.state.value.listenerConnected) {
+                    NotiCollectorService.tryRequestRebind(ctx)
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     val dbState by Graph.dbState.collectAsState()
@@ -74,10 +97,11 @@ fun Root() {
         return
     }
 
+    val shopCatCount = remember(shopOffers) { shopOffers.map { it.product_key }.distinct().size }
     val tabs = listOf(
         "Hộp thư",
         if (openTasks.isNotEmpty()) "Việc (${openTasks.size})" else "Việc",
-        if (shopOffers.isNotEmpty()) "Giá (${shopOffers.size})" else "Giá",
+        if (shopCatCount > 0) "Shop ($shopCatCount)" else "Shop",
         if (pendingDrafts.isNotEmpty()) "Nháp (${pendingDrafts.size})" else "Nháp",
         "Cài đặt",
     )
@@ -99,6 +123,7 @@ fun Root() {
         Column(Modifier.padding(pad).fillMaxSize().padding(12.dp)) {
             when (tab) {
                 0 -> InboxScreen(
+                    granted = granted,
                     onOpenConv = { openedConvId = it },
                     onOpenTasks = { tab = 1 },
                 )

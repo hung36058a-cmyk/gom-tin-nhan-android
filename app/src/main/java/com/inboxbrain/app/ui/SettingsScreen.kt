@@ -1,6 +1,9 @@
 package com.inboxbrain.app.ui
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -18,8 +21,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.inboxbrain.app.collector.NotiCollectorService
 import com.inboxbrain.app.core.AppFilter
 import com.inboxbrain.app.core.Graph
+import com.inboxbrain.app.core.NotiDiag
 import com.inboxbrain.app.core.Prefs
 import com.inboxbrain.app.data.db.SeenApp
 import com.inboxbrain.app.data.db.SelfName
@@ -57,6 +62,8 @@ fun SettingsScreen(granted: Boolean, onCheck: () -> Unit) {
     var replyStyle by remember { mutableIntStateOf(Prefs.replyStyle(ctx)) }
     var zhBeta by remember { mutableStateOf(Prefs.zhBeta(ctx)) }
     var digestOn by remember { mutableStateOf(Prefs.digestEnabled(ctx)) }
+    var allowAll by remember { mutableStateOf(Prefs.allowAllApps(ctx)) }
+    val diag by NotiDiag.state.collectAsState()
     var hasPostNoti by remember { mutableStateOf(DigestNotifier.hasPostPermission(ctx)) }
     var digestStatus by remember { mutableStateOf<String?>(null) }
     var purgeStatus by remember { mutableStateOf<String?>(null) }
@@ -146,6 +153,82 @@ fun SettingsScreen(granted: Boolean, onCheck: () -> Unit) {
                             Spacer(Modifier.width(8.dp))
                             TextButton(onClick = onCheck) { Text("Kiểm tra lại") }
                         }
+                    }
+                }
+            }
+        }
+
+        // Chan doan bat thong bao truc tiep (thay ngay ly do neu chua nhan tin moi!)
+        item {
+            Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = if (granted && diag.listenerConnected) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.errorContainer
+                    }
+                )
+            ) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        "Trạng thái bắt thông báo",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    val connLine = when {
+                        !granted -> "✕ Chưa cấp quyền Đọc thông báo trong Android."
+                        diag.listenerConnected -> "✓ Dịch vụ ĐANG KẾT NỐI · Đã nhận ${diag.rawReceived} thông báo thô · Đã lưu ${diag.savedCount} tin."
+                        else -> "⚠ Đã có quyền nhưng One UI chưa kích hoạt dịch vụ — bấm \"Kết nối lại\" hoặc tắt rồi bật lại quyền trong Cài đặt Android."
+                    }
+                    Text(connLine, style = MaterialTheme.typography.bodySmall)
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Button(onClick = {
+                            ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                        }) { Text("Quyền thông báo") }
+                        OutlinedButton(onClick = {
+                            onCheck()
+                            NotiCollectorService.tryRequestRebind(ctx)
+                        }) { Text("Kết nối lại") }
+                    }
+
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Gom tất cả app (trừ hệ thống)", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text(
+                                "Tắt = chỉ gom app nhắn tin/mail/SMS mặc định. Bật tạm nếu muốn kiểm tra mọi app đều vào được.",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                        Switch(
+                            checked = allowAll,
+                            onCheckedChange = {
+                                allowAll = it
+                                Prefs.setAllowAllApps(ctx, it)
+                                appToggleVersion++
+                            },
+                        )
+                    }
+
+                    if (diag.recentLogs.isNotEmpty()) {
+                        HorizontalDivider()
+                        Text("Nhật ký bắt thông báo gần nhất:", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                        diag.recentLogs.take(6).forEach { line ->
+                            Text(line, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+
+                    if (!diag.lastError.isNullOrBlank()) {
+                        HorizontalDivider()
+                        Text("Lỗi gần nhất: ${diag.lastError!!.take(220)}", style = MaterialTheme.typography.bodySmall)
+                        OutlinedButton(onClick = {
+                            val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(ClipData.newPlainText("inboxbrain_noti_err", diag.lastError))
+                        }) { Text("Chép lỗi") }
                     }
                 }
             }

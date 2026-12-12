@@ -33,11 +33,17 @@ object Prefs {
             .apply()
     }
 
-    // Loc app: neu user da tu bat/tat -> theo y user; nguoc lai theo danh sach mac dinh
+    // Loc app: neu user bat "Gom tat ca app" -> cho qua het (tru he thong);
+    // neu tat -> theo y user tung app, mac dinh chi bat app nhan tin/mail/SMS.
+    fun allowAllApps(ctx: Context): Boolean = sp(ctx).getBoolean("allow_all_apps", false)
+    fun setAllowAllApps(ctx: Context, v: Boolean) { sp(ctx).edit().putBoolean("allow_all_apps", v).apply() }
+
     fun isAppEnabled(ctx: Context, pkg: String): Boolean {
         val key = "app_en_$pkg"
         val p = sp(ctx)
-        return if (p.contains(key)) p.getBoolean(key, false) else AppFilter.isDefaultAllowed(pkg)
+        if (p.contains(key)) return p.getBoolean(key, false)
+        if (allowAllApps(ctx)) return true
+        return AppFilter.isDefaultAllowed(pkg)
     }
 
     fun setAppEnabled(ctx: Context, pkg: String, enabled: Boolean) {

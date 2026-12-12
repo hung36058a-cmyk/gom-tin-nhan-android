@@ -12,36 +12,53 @@ import org.junit.Test
 class P3AndShopTest {
 
     @Test
-    fun shopPriceParserParsesMultiLineSaasOffersAndSortsCheapest() {
+    fun shopPriceParserComparesUnitPriceForSpotifyAndClaudeApi() {
         val msg1 = """
             🔥 RESTOCK (@shopA_bot)
-            ChatGPT Plus 1 tháng: 95k (còn hàng)
-            Claude Pro 1 tháng: 165.000đ
+            Spotify Premium 1 tháng: 35k (còn hàng)
+            Claude API 5$ credit: 110k (còn hàng)
         """.trimIndent()
         val msg2 = """
             ⚡ Cập nhật t.me/shopB_bot
-            ChatGPT Plus 1m - 79k - còn hàng
-            OpenAI API Credit: $5 (in stock)
+            Spotify Premium 1 năm: 240k (còn hàng)
+            Claude API 10$ credit: 180k (còn hàng)
+        """.trimIndent()
+        val msg3 = """
+            ✅ Mới về @shopC_bot
+            Spotify Premium 3 tháng: 75k (còn hàng)
+            Claude API 20$ credit: 340k (còn hàng)
+            Claude Pro 1 tháng: $6
         """.trimIndent()
 
+        assertTrue(ShopPriceParser.isTelegram("org.telegram.messenger"))
+        assertTrue(ShopPriceParser.isTelegram("org.telegram.plus"))
+        assertTrue(ShopPriceParser.isTelegram("tw.nekomimi.nekogram"))
         assertTrue(ShopPriceParser.looksLikeShop("org.telegram.messenger", "Kho Acc Bot", msg1))
         assertFalse(ShopPriceParser.looksLikeShop("org.telegram.messenger", "Bạn Hưng", "Tối đi cafe không?"))
 
-        val offers1 = ShopPriceParser.parseOffers(msg1, "Shop A")
-        val offers2 = ShopPriceParser.parseOffers(msg2, "Shop B")
-        assertEquals(2, offers1.size)
-        assertEquals(2, offers2.size)
-        assertEquals("shopA_bot", offers1.first().shopUsername)
-        assertEquals("shopB_bot", offers2.first().shopUsername)
+        val all = ShopPriceParser.parseOffers(msg1, "Shop A") +
+            ShopPriceParser.parseOffers(msg2, "Shop B") +
+            ShopPriceParser.parseOffers(msg3, "Shop C")
 
-        val chatGptOffers = (offers1 + offers2).filter { it.productKey.contains("chatgpt") }
-            .sortedBy { it.priceVnd }
-        assertEquals(2, chatGptOffers.size)
-        assertEquals(79_000L, chatGptOffers.first().priceVnd)
-        assertEquals(95_000L, chatGptOffers.last().priceVnd)
+        // Spotify: 1 nam 240k (20k/thang) < 3 thang 75k (25k/thang) < 1 thang 35k (35k/thang)
+        val spotify = all.filter { it.productName == "Spotify" }.sortedBy { it.unitPriceVnd }
+        assertEquals(3, spotify.size)
+        assertEquals(20_000L, spotify[0].unitPriceVnd)
+        assertEquals(25_000L, spotify[1].unitPriceVnd)
+        assertEquals(35_000L, spotify[2].unitPriceVnd)
+        assertEquals("tháng", spotify[0].unitLabel)
 
-        val apiOffer = offers2.first { it.productKey.contains("openai") }
-        assertEquals(5 * ShopPriceParser.USD_TO_VND, apiOffer.priceVnd)
+        // Claude API: 20$ 340k (17k/$) < 10$ 180k (18k/$) < 5$ 110k (22k/$)
+        val claudeApi = all.filter { it.productName == "Claude API" }.sortedBy { it.unitPriceVnd }
+        assertEquals(3, claudeApi.size)
+        assertEquals(17_000L, claudeApi[0].unitPriceVnd)
+        assertEquals(18_000L, claudeApi[1].unitPriceVnd)
+        assertEquals(22_000L, claudeApi[2].unitPriceVnd)
+        assertEquals("1$ credit", claudeApi[0].unitLabel)
+
+        // Claude Pro tach rieng khoi Claude API, gia USD $6 -> 153.000d / thang
+        val claudePro = all.first { it.productName == "Claude Pro" }
+        assertEquals(6 * ShopPriceParser.USD_TO_VND, claudePro.priceVnd)
     }
 
     @Test

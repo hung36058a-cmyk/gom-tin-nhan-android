@@ -100,12 +100,12 @@ data class SeenApp(
     val noti_count: Int = 1,
 )
 
-// P2.5: bao gia san pham / acc / API / SaaS tu cac shop Telegram
+// P2.5: bao gia san pham / acc / API / SaaS tu cac shop Telegram (co tinh don gia de so sanh)
 @Entity(
     tableName = "shop_offers",
     indices = [
         Index(value = ["msg_id", "product_key", "price_vnd"], unique = true),
-        Index(value = ["product_key", "price_vnd"]),
+        Index(value = ["product_key", "unit_price_vnd"]),
         Index(value = ["conv_id", "ts"]),
     ]
 )
@@ -121,6 +121,10 @@ data class ShopOffer(
     val plan_duration: String,
     val price_vnd: Long,
     val price_display: String,
+    val unit_qty: Double = 1.0,
+    val unit_label: String = "gói",
+    val unit_price_vnd: Long = 0L,
+    val unit_price_display: String = "",
     val stock_status: String,
     val raw_line: String,
     val ts: Long,

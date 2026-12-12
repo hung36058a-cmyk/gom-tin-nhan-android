@@ -14,7 +14,7 @@ import androidx.room.RoomDatabase
         ShopOffer::class,
         DraftReply::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = false,
 )
 abstract class InboxDb : RoomDatabase() {

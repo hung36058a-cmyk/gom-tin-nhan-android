@@ -2,6 +2,8 @@ package com.inboxbrain.app.ui
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Intent
+import android.provider.Settings
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -20,7 +22,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.inboxbrain.app.collector.NotiCollectorService
 import com.inboxbrain.app.core.Graph
+import com.inboxbrain.app.core.NotiDiag
 import com.inboxbrain.app.data.db.ConvRow
 import com.inboxbrain.app.data.db.Message
 import com.inboxbrain.app.data.db.TaskItem
@@ -67,21 +71,25 @@ fun DbGate(content: @Composable () -> Unit) {
 
 @Composable
 fun InboxScreen(
+    granted: Boolean,
     onOpenConv: (Long) -> Unit,
     onOpenTasks: () -> Unit,
 ) {
     DbGate {
-        InboxReady(onOpenConv = onOpenConv, onOpenTasks = onOpenTasks)
+        InboxReady(granted = granted, onOpenConv = onOpenConv, onOpenTasks = onOpenTasks)
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun InboxReady(
+    granted: Boolean,
     onOpenConv: (Long) -> Unit,
     onOpenTasks: () -> Unit,
 ) {
+    val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
+    val diag by NotiDiag.state.collectAsState()
     var q by remember { mutableStateOf("") }
     var selectedPkg by remember { mutableStateOf<String?>(null) }
     var digestExpanded by remember { mutableStateOf(false) }
@@ -108,6 +116,48 @@ private fun InboxReady(
     }
 
     Column(Modifier.fillMaxSize()) {
+        if (!granted) {
+            Card(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "Chưa bật quyền Đọc thông báo nên chưa gom được tin mới.",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Button(onClick = {
+                        ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                    }) { Text("Bật ngay") }
+                }
+            }
+        } else if (!diag.listenerConnected) {
+            Card(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.tertiaryContainer),
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "Dịch vụ đọc thông báo chưa kết nối (thường gặp trên One UI sau khi cài lại).",
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f),
+                    )
+                    FilledTonalButton(onClick = {
+                        NotiCollectorService.tryRequestRebind(ctx)
+                    }) { Text("Kết nối lại") }
+                }
+            }
+        }
+
         // The Tom tat hom nay (co the mo rong/thu gon)
         DigestCard(
             digest = digest,

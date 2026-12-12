@@ -11,10 +11,20 @@ object AppFilter {
         "com.facebook.mlite",
         // LINE
         "jp.naver.line.android",
-        // Telegram
+        // Telegram (ban chinh chu + cac ban Telegram pho bien)
         "org.telegram.messenger",
         "org.telegram.messenger.web",
+        "org.telegram.messenger.beta",
         "org.thunderdog.challegram",
+        "org.telegram.plus",
+        "tw.nekomimi.nekogram",
+        "nekox.messenger",
+        "com.radolyn.ayugram",
+        "com.exteragram.messenger",
+        "uz.unnarsx.cherrygram",
+        "org.forkgram.messenger",
+        "org.vidogram.messenger",
+        "org.telegram.BifToGram",
         // Email
         "com.google.android.gm",
         "com.samsung.android.email.provider",

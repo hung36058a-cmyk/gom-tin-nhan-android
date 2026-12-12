@@ -18,6 +18,7 @@ import com.inboxbrain.app.data.db.TaskItem
 import com.inboxbrain.app.domain.DigestBuilder
 import com.inboxbrain.app.domain.DigestSummary
 import com.inboxbrain.app.domain.ExtractedRule
+import com.inboxbrain.app.domain.ParsedShopOffer
 import com.inboxbrain.app.domain.RuleExtractor
 import com.inboxbrain.app.domain.ShopPriceParser
 import com.inboxbrain.app.domain.TaskType
@@ -28,7 +29,10 @@ class Repo(private val db: InboxDb) {
     suspend fun ingest(e: Extracted, nkey: String, un: Long, msgHash: String) {
         val normTitle = ThreadNormalizer.normalizeTitle(e.title, e.pkg)
         val tk = ThreadNormalizer.threadKey(e.pkg, normTitle)
-        val autoShop = ShopPriceParser.looksLikeShop(e.pkg, normTitle, e.body)
+        val looksShop = ShopPriceParser.looksLikeShop(e.pkg, normTitle, e.body)
+        val parsedOffers = if (looksShop) ShopPriceParser.parseOffers(e.body, normTitle) else emptyList()
+        // Chi tu dong chuyen sang Shop khi thuc su boc duoc >= 1 san pham/gia -> khong bao gio bi an mat tin!
+        val autoShop = looksShop && parsedOffers.isNotEmpty()
         val detectedUser = ShopPriceParser.extractUsername(e.body)
             ?: ShopPriceParser.extractUsername(normTitle)
             ?: ""
@@ -54,7 +58,6 @@ class Repo(private val db: InboxDb) {
                 dao.updateConvShop(convId, true, shopUsername)
             }
 
-            // Chi boc viec can lam cho tin ca nhan (khong boc cho shop bao gia Telegram de tranh rac)
             val rules = if (isShopConv) emptyList() else RuleExtractor.extract(e.body, e.isOutgoing, e.collapsed)
             val needsReply = rules.any { it.type == TaskType.REPLY }
 
@@ -77,25 +80,9 @@ class Repo(private val db: InboxDb) {
 
             if (inserted != -1L) {
                 if (isShopConv) {
-                    val offers = ShopPriceParser.parseOffers(e.body, normTitle)
+                    val offers = parsedOffers.ifEmpty { ShopPriceParser.parseOffers(e.body, normTitle) }
                     for (o in offers) {
-                        dao.insertShopOffer(
-                            ShopOffer(
-                                conv_id = convId,
-                                msg_id = inserted,
-                                pkg = e.pkg,
-                                shop_name = normTitle,
-                                shop_username = (o.shopUsername ?: shopUsername),
-                                product_name = o.productName,
-                                product_key = o.productKey,
-                                plan_duration = o.planDuration,
-                                price_vnd = o.priceVnd,
-                                price_display = o.priceDisplay,
-                                stock_status = o.stockStatus,
-                                raw_line = o.rawLine,
-                                ts = e.ts,
-                            )
-                        )
+                        dao.insertShopOffer(toEntity(convId, inserted, e.pkg, normTitle, shopUsername, e.ts, o))
                     }
                 } else {
                     if (e.isOutgoing) {
@@ -114,6 +101,34 @@ class Repo(private val db: InboxDb) {
             }
         }
     }
+
+    private fun toEntity(
+        convId: Long,
+        msgId: Long,
+        pkg: String,
+        shopName: String,
+        fallbackUser: String,
+        ts: Long,
+        o: ParsedShopOffer,
+    ) = ShopOffer(
+        conv_id = convId,
+        msg_id = msgId,
+        pkg = pkg,
+        shop_name = shopName,
+        shop_username = (o.shopUsername ?: fallbackUser),
+        product_name = o.productName,
+        product_key = o.productKey,
+        plan_duration = o.planDuration,
+        price_vnd = o.priceVnd,
+        price_display = o.priceDisplay,
+        unit_qty = o.unitQty,
+        unit_label = o.unitLabel,
+        unit_price_vnd = o.unitPriceVnd,
+        unit_price_display = o.unitPriceDisplay,
+        stock_status = o.stockStatus,
+        raw_line = o.rawLine,
+        ts = ts,
+    )
 
     private suspend fun saveRulesLocked(
         convId: Long,
@@ -170,37 +185,19 @@ class Repo(private val db: InboxDb) {
         return added
     }
 
-    // Gan/go nhan "Shop bao gia" thu cong cho 1 hoi thoai + quet lai gia ngay
     suspend fun setConversationShop(convId: Long, isShop: Boolean, username: String = "") {
         db.withTransaction {
             val conv = dao.getConversation(convId) ?: return@withTransaction
             val cleanUser = username.trim().removePrefix("@")
             dao.updateConvShop(convId, isShop, cleanUser)
             if (isShop) {
-                // Bo task rac & boc gia tu lich su tin nhan trong hoi thoai nay
                 dao.deleteTasksInConv(convId)
                 val msgs = dao.recentMessagesInConv(convId, 100)
                 val finalUser = cleanUser.ifBlank { conv.shop_username }
                 for (m in msgs) {
                     val offers = ShopPriceParser.parseOffers(m.body, conv.title)
                     for (o in offers) {
-                        dao.insertShopOffer(
-                            ShopOffer(
-                                conv_id = convId,
-                                msg_id = m.id,
-                                pkg = m.pkg,
-                                shop_name = conv.title,
-                                shop_username = (o.shopUsername ?: finalUser),
-                                product_name = o.productName,
-                                product_key = o.productKey,
-                                plan_duration = o.planDuration,
-                                price_vnd = o.priceVnd,
-                                price_display = o.priceDisplay,
-                                stock_status = o.stockStatus,
-                                raw_line = o.rawLine,
-                                ts = m.ts,
-                            )
-                        )
+                        dao.insertShopOffer(toEntity(convId, m.id, m.pkg, conv.title, finalUser, m.ts, o))
                     }
                 }
                 if (finalUser.isNotBlank()) dao.updateOffersUsername(convId, finalUser)
@@ -228,23 +225,7 @@ class Repo(private val db: InboxDb) {
                 if (conv.is_shop) {
                     val offers = ShopPriceParser.parseOffers(m.body, conv.title)
                     for (o in offers) {
-                        val res = dao.insertShopOffer(
-                            ShopOffer(
-                                conv_id = m.conv_id,
-                                msg_id = m.id,
-                                pkg = m.pkg,
-                                shop_name = conv.title,
-                                shop_username = (o.shopUsername ?: conv.shop_username),
-                                product_name = o.productName,
-                                product_key = o.productKey,
-                                plan_duration = o.planDuration,
-                                price_vnd = o.priceVnd,
-                                price_display = o.priceDisplay,
-                                stock_status = o.stockStatus,
-                                raw_line = o.rawLine,
-                                ts = m.ts,
-                            )
-                        )
+                        val res = dao.insertShopOffer(toEntity(m.conv_id, m.id, m.pkg, conv.title, conv.shop_username, m.ts, o))
                         if (res != -1L) added++
                     }
                     continue
@@ -293,7 +274,6 @@ class Repo(private val db: InboxDb) {
         return disabled.size
     }
 
-    // Tao du lieu mau de test tron ven tat ca tinh nang (rat tien cho gia lap tren laptop!)
     suspend fun seedDemoData() {
         val now = System.currentTimeMillis()
         val samples = listOf(
@@ -324,12 +304,12 @@ class Repo(private val db: InboxDb) {
                 isOutgoing = false,
                 collapsed = false,
             ),
-            // 3 shop Telegram bao gia SaaS / API de test So sanh gia re nhat + nut Mo shop
+            // 3 shop Telegram voi nhieu goi/don vi khac nhau de test so sanh gia RE NHAT TREN TUNG DON VI
             Extracted(
                 pkg = "org.telegram.messenger",
                 title = "Kho Acc SaaS Giá Rẻ Bot",
                 sender = "Kho Acc SaaS Giá Rẻ Bot",
-                body = "🔥 RESTOCK HÔM NAY (@khoaccsaas_bot)\nChatGPT Plus 1 tháng: 95k (còn hàng)\nClaude Pro 1 tháng: 165k (còn hàng)\nCursor Pro 1 tháng: 190k (còn hàng)",
+                body = "🔥 RESTOCK HÔM NAY (@khoaccsaas_bot)\nSpotify Premium 1 tháng: 35k (còn hàng)\nClaude API 5$ credit: 110k (còn hàng)\nChatGPT Plus 1 tháng: 95k (còn hàng)\nCursor Pro 1 tháng: 190k (còn hàng)",
                 ts = now - 10 * 60_000L,
                 isOutgoing = false,
                 collapsed = false,
@@ -338,7 +318,7 @@ class Repo(private val db: InboxDb) {
                 pkg = "org.telegram.messenger",
                 title = "Shop API & AI Key 247",
                 sender = "Shop API & AI Key 247",
-                body = "⚡ Cập nhật giá t.me/shopapikey247_bot\nChatGPT Plus 1 tháng - 79k - còn hàng\nClaude Pro 1 tháng - 150k - còn hàng\nOpenAI API 10$ credit - 110k - còn hàng",
+                body = "⚡ Cập nhật giá t.me/shopapikey247_bot\nSpotify Premium 1 năm: 240k (còn hàng)\nClaude API 10$ credit: 180k (còn hàng)\nChatGPT Plus 1 tháng: 79k (còn hàng)",
                 ts = now - 6 * 60_000L,
                 isOutgoing = false,
                 collapsed = false,
@@ -347,7 +327,7 @@ class Repo(private val db: InboxDb) {
                 pkg = "org.telegram.messenger",
                 title = "Digital Market VIP Bot",
                 sender = "Digital Market VIP Bot",
-                body = "✅ Mới về kho @digitalmarketvip_bot\nChatGPT Plus 1 tháng: 85.000đ\nCursor Pro 1 tháng: 169k\nCanva Pro 1 năm: 45k",
+                body = "✅ Mới về kho @digitalmarketvip_bot\nSpotify Premium 3 tháng: 75k (còn hàng)\nClaude API 20$ credit: 340k (còn hàng)\nChatGPT Plus 3 tháng: 255k (còn hàng)\nCursor Pro 1 tháng: 169k (còn hàng)",
                 ts = now - 3 * 60_000L,
                 isOutgoing = false,
                 collapsed = false,
@@ -376,14 +356,12 @@ class Repo(private val db: InboxDb) {
         return DigestBuilder.build(unread, tasks) { pkg -> Graph.appName(pkg) }
     }
 
-    // --- Drafts (P3 Approval Queue) ---
     suspend fun saveDraft(draft: DraftReply): Long = dao.insertDraft(draft)
     suspend fun updateDraftText(id: Long, text: String) = dao.updateDraftText(id, text)
     suspend fun setDraftStatus(id: Long, status: Int) = dao.setDraftStatus(id, status)
     fun observePendingDrafts() = dao.observePendingDrafts()
     fun observeVisibleDrafts() = dao.observeVisibleDrafts()
 
-    // --- ShopOffers ---
     fun observeShopOffers() = dao.observeShopOffers()
 
     suspend fun getConversation(id: Long) = dao.getConversation(id)

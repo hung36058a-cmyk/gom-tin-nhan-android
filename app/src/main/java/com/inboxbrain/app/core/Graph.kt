@@ -21,7 +21,9 @@ object Graph {
     private val workerErrorFile: File get() = File(app.filesDir, "worker_error.txt")
 
     private val eh = CoroutineExceptionHandler { _, e ->
-        try { workerErrorFile.writeText(e.stackTraceToString()) } catch (_: Throwable) {}
+        val trace = e.stackTraceToString()
+        NotiDiag.logError(trace)
+        try { workerErrorFile.writeText(trace) } catch (_: Throwable) {}
     }
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + eh)
 
