@@ -12,6 +12,26 @@ import org.junit.Test
 
 class TelegramHistoryTest {
     @Test
+    fun stockAlertsKeepTheirPlanAndIgnoreNonPriceAmounts() {
+        fun parse(title: String, count: Int) = ShopPriceParser.parseOffers(
+            "$title\n📦 Tồn kho: $count\n💰 Giá bán: 132.000đ • $5.20", knownOnly = true
+        ).single()
+        val quote = parse("Runway Pro 9k credits 60D BH 12 ngày", 0)
+        assertEquals("Runway PRO · 9kcredits", quote.productName)
+        assertEquals("60 ngày", quote.planDuration)
+        assertEquals("Hết hàng", quote.stockStatus)
+        assertEquals(66_000L, quote.unitPriceVnd)
+        assertTrue(quote.rawLine.contains("Runway"))
+        val team = parse("CapCut Team 1th", 9)
+        assertEquals("CapCut Team", team.productName)
+        assertEquals("Còn hàng", team.stockStatus)
+        assertEquals("1 tháng", team.planDuration)
+        assertEquals("", parse("Wink VIP+ BH 5D", 1).planDuration)
+        assertEquals("gói 6–8 days", parse("Canva Pro 6–8 days", 4).unitLabel)
+        assertEquals(3_960_000L, parse("Claude Pro 1D", 1).unitPriceVnd)
+    }
+
+    @Test
     fun fullExportScansRichTextAndButtonsWithoutStoringServiceOrOwnMessages() {
         val json = """
         {"personal_information":{"user_id":10},"chats":{"list":[
