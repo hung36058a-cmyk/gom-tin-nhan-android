@@ -7,6 +7,13 @@ import android.content.Context
 object Prefs {
     private fun sp(ctx: Context) = ctx.getSharedPreferences("ib_prefs", Context.MODE_PRIVATE)
 
+    fun hiddenTelegramChats(ctx: Context): Set<String> =
+        sp(ctx).getStringSet("hidden_telegram_chats", emptySet()).orEmpty()
+
+    fun setHiddenTelegramChats(ctx: Context, keys: Set<String>) {
+        sp(ctx).edit().putStringSet("hidden_telegram_chats", keys).apply()
+    }
+
     fun selfName(ctx: Context, pkg: String): String =
         sp(ctx).getString("self_$pkg", "").orEmpty()
 

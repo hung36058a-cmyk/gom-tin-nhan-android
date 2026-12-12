@@ -22,6 +22,8 @@ import androidx.compose.ui.unit.sp
 import com.inboxbrain.app.collector.NotificationActionCache
 import com.inboxbrain.app.core.Folding
 import com.inboxbrain.app.core.Graph
+import com.inboxbrain.app.core.Prefs
+import com.inboxbrain.app.collector.TelegramDismissal
 import com.inboxbrain.app.data.db.Conversation
 import com.inboxbrain.app.data.db.ShopOffer
 import com.inboxbrain.app.domain.ShopPriceParser
@@ -103,6 +105,7 @@ private fun ShopPriceReady(onOpenConv: (Long) -> Unit) {
 
     // Hop thoai chon thu cong cac bot/kenh Telegram lam Shop bao gia
     if (showTelePicker) {
+        var hidden by remember { mutableStateOf(Prefs.hiddenTelegramChats(ctx)) }
         AlertDialog(
             onDismissRequest = { showTelePicker = false },
             title = { Text("Chọn shop từ Telegram") },
@@ -117,26 +120,47 @@ private fun ShopPriceReady(onOpenConv: (Long) -> Unit) {
                         modifier = Modifier.heightIn(max = 320.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
+                        item {
+                            Text(
+                                "Công tắc để chọn shop. Tích ô bên dưới từng bot để ẩn thông báo riêng sau khi lưu. Trong Telegram, giữ thông báo bật, tắt âm và rung. Các chat trùng tên trong cùng ứng dụng dùng chung lựa chọn.",
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
                         items(teleConvs, key = { it.id }) { c ->
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(c.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(
-                                        if (c.is_shop) "Đang là Shop báo giá" else "Đang ở Hộp thư",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = BrandColors.Muted,
+                            Column {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(c.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(
+                                            if (c.is_shop) "Đang là Shop báo giá" else "Đang ở Hộp thư",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = BrandColors.Muted,
+                                        )
+                                    }
+                                    Switch(
+                                        checked = c.is_shop,
+                                        onCheckedChange = { on ->
+                                            scope.launch { Graph.repo.setConversationShop(c.id, on) }
+                                        },
                                     )
                                 }
-                                Switch(
-                                    checked = c.is_shop,
-                                    onCheckedChange = { on ->
-                                        scope.launch { Graph.repo.setConversationShop(c.id, on) }
-                                    },
-                                )
+                                val key = TelegramDismissal.key(c.app_pkg, c.title)
+                                if (key != null) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Checkbox(
+                                            checked = key in hidden,
+                                            onCheckedChange = { checked ->
+                                                hidden = if (checked) hidden + key else hidden - key
+                                                Prefs.setHiddenTelegramChats(ctx, hidden)
+                                            },
+                                        )
+                                        Text("Ẩn sau khi lưu", style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
                             }
                         }
                     }

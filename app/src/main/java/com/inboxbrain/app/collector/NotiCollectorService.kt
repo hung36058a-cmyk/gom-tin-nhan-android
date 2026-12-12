@@ -128,6 +128,21 @@ class NotiCollectorService : NotificationListenerService() {
                     val h = Folding.sha256("${e.pkg}|${Folding.fold(normTitle)}|${e.body}")
                     Graph.repo.ingest(e, sbn.key, 0L, h)
                 }
+                if (isTele && !isGroupSummary && sbn.isClearable &&
+                    TelegramDismissal.shouldHide(pkg, items, Prefs.hiddenTelegramChats(this@NotiCollectorService))
+                ) {
+                    try {
+                        // Telegram can reuse a notification key while the database is busy.
+                        val current = getActiveNotifications(arrayOf(sbn.key))?.singleOrNull()
+                        if (current != null && current.postTime == postTime && current.isClearable &&
+                            current.packageName == pkg && !current.isOngoing &&
+                            (current.notification.flags and Notification.FLAG_GROUP_SUMMARY) == 0 &&
+                            Extractor.extract(packageName, current, knownSelf) == items
+                        ) cancelNotification(sbn.key)
+                    } catch (e: Exception) {
+                        NotiDiag.logError("Đã lưu nhưng không ẩn được thông báo Telegram: ${e.message}")
+                    }
+                }
                 val titlePreview = items.first().title.orEmpty().take(28)
                 NotiDiag.logEvent("✓ $appLabel · $titlePreview (+${items.size})", saved = true)
             } catch (t: Throwable) {
