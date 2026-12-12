@@ -6,10 +6,19 @@ import com.inboxbrain.app.data.db.SourcedOffer
 object ShopRanking {
     fun seller(o: ShopOffer) = o.shop_username.ifBlank { o.shop_name }.lowercase().trim()
 
-    fun groups(rows: List<SourcedOffer>): Map<String, List<ShopOffer>> {
+    private val education = Regex("""\b(?:k[- ]?12|edu|education|student|sinh vien|hoc sinh)\b""", RegexOption.IGNORE_CASE)
+
+    // Also classify existing imported rows, so upgrading needs no database rewrite.
+    private fun classify(row: SourcedOffer): SourcedOffer {
+        val o = row.offer
+        if (o.product_name.endsWith(" · Edu") || !education.containsMatchIn(o.raw_line)) return row
+        return row.copy(offer = o.copy(product_name = o.product_name + " · Edu", product_key = o.product_key + " edu"))
+    }
+
+    fun groups(rows: List<SourcedOffer>, since: Long = 0L): Map<String, List<ShopOffer>> {
         // Sample data is useful in an empty installation only.
         val real = rows.filterNot { it.source_message.startsWith("demo_") }
-        val source = real.ifEmpty { rows }
+        val source = real.ifEmpty { rows }.filter { it.offer.ts >= since }.map { classify(it) }
         val importedByTitle = source.filter { it.source_key.startsWith("export:") }
             .groupBy { it.offer.shop_name.trim() }
             .mapValues { (_, items) -> items.map { it.offer.conv_id }.distinct() }

@@ -78,6 +78,7 @@ function alertRow(text){
     let tier=f.match(/\b(?:s?vip\+?|creator|premium|ultra|team|pro|max|plus|one|standard|basic)(?!\w)/);
     if(tier)product+=' '+tier[0].toUpperCase();
   }
+  if(/\b(?:k[- ]?12|edu|education|student|sinh vien|hoc sinh)\b/.test(f))product+=' · Edu';
   if(product==='Microsoft 365'&&/\b(admin|owner)\b/.test(f))product+=' Admin';
   if(/\b(?:cdk|code|link)\b/.test(f))product+=' · Mã/link';
   if(/\b(?:shared?|dung chung)\b/.test(f))product+=' · Dùng chung';

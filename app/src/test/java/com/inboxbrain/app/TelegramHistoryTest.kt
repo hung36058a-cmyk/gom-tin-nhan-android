@@ -131,6 +131,12 @@ class TelegramHistoryTest {
             item(3, "B", "tháng", 100_000), item(4, "C", "gói", 20_000),
             item(5, "D", "tháng", 10_000, "Hết hàng"), item(6, "E", "tháng", 5_000, key = "demo_1")
         ))
+        val edu = item(8, "School", "tháng", 20_000)
+        val separated = ShopRanking.groups(listOf(edu.copy(offer = edu.offer.copy(raw_line = "Claude Pro K12")),
+            item(7, "B", "tháng", 100_000), item(6, "C", "tháng", 10_000)), since = 7)
+        assertEquals(2, separated.size)
+        assertEquals("B", separated.getValue("claude pro|tháng").single().shop_name)
+        assertTrue(ShopRanking.groups(listOf(edu, item(10, "D", "tháng", 10_000, key = "demo_1")), since = 9).isEmpty())
         assertEquals(2, groups.size)
         assertEquals(listOf("B", "A", "D"), groups.getValue("claude pro|tháng").map { it.shop_name })
     }

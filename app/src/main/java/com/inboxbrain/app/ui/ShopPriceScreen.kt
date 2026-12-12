@@ -62,8 +62,16 @@ private fun ShopPriceReady(onOpenConv: (Long) -> Unit) {
     var editingOffer by remember { mutableStateOf<ShopOffer?>(null) }
     var usernameInput by remember { mutableStateOf("") }
 
-    val categories = remember(offers) {
-        val ranked = ShopRanking.groups(offers)
+    var recentOnly by remember { mutableStateOf(true) }
+    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(60_000L)
+            now = System.currentTimeMillis()
+        }
+    }
+    val categories = remember(offers, recentOnly, now) {
+        val ranked = ShopRanking.groups(offers, if (recentOnly) now - 604_800_000L else 0L)
         val realGroups = ranked.mapValues { (key, sorted) ->
             val first = sorted.first()
             val available = sorted.filter { it.stock_status != "Hết hàng" }
@@ -273,7 +281,7 @@ private fun ShopPriceReady(onOpenConv: (Long) -> Unit) {
                 )
                 Text(
                     if (realCount > 0) "$realCount mục có giá · so theo đơn vị"
-                    else "Nhập lịch sử hoặc dán báo giá từ bot",
+                    else if (offers.isNotEmpty() && recentOnly) "Chưa có giá trong 7 ngày qua" else "Nhập lịch sử hoặc dán báo giá từ bot",
                     style = MaterialTheme.typography.labelMedium,
                     color = if (realCount > 0) BrandColors.Emerald else BrandColors.Muted,
                 )
@@ -297,6 +305,12 @@ private fun ShopPriceReady(onOpenConv: (Long) -> Unit) {
             Text("Đang xem dữ liệu mẫu", color = BrandColors.Muted, style = MaterialTheme.typography.labelMedium)
         }
         TelegramImport()
+        if (offers.isNotEmpty()) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(recentOnly, { recentOnly = true }, { Text("7 ngày qua") })
+                FilterChip(!recentOnly, { recentOnly = false }, { Text("Cả lịch sử") })
+            }
+        }
 
         OutlinedTextField(
             value = query,
@@ -422,7 +436,7 @@ private fun ShopCategoryDetail(
         "" -> "Chưa rõ kỳ hạn"
         else -> duration
     }
-    val terms = category.offers.map { term(it) }.distinct()
+    val terms = category.offers.map { term(it) }.distinct().sortedBy { it != "1 tháng / 30 ngày" }
     var selectedTerm by remember(category.productKey, terms) { mutableStateOf<String?>(null) }
     val visible = category.offers.filter { selectedTerm == null || term(it) == selectedTerm }
     val sellers = visible.filter { it.stock_status != "Hết hàng" }.map { ShopRanking.seller(it) }.distinct().size

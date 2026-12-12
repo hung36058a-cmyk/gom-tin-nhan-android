@@ -214,6 +214,7 @@ object ShopPriceParser {
     private val tier = Regex("""\b(?:s?vip\+?|creator|premium|ultra|team|pro|max|plus|one|standard|basic)(?!\w)""")
     private val quota = Regex("""\b\d+(?:[.,]\d+)?(?:k\d*|m|b)?(?:\s*[-–]\s*\d+(?:k\d*)?)?\s*(?:credits?|cre|tokens?|videos?|gb|tb)\b|\b\d+k\d*(?:\s*[-–]\s*\d+k\d*)?\b""")
     private val tiered = setOf("Meitu", "Wink", "Xingtu", "Kling", "HeyGen", "Dreamina", "Higgsfield", "Runway", "Suno", "OpenArt", "Freepik", "Surfshark", "Gamma AI", "Wispr Flow")
+    private val education = Regex("""\b(?:k[- ]?12|edu|education|student|sinh vien|hoc sinh)\b""")
     private val codePlan = Regex("""\b(?:cdk|code|link)\b""")
 
     private val buttonPrice = Regex("""(?i)^\s*(.{2,180}?)\s*[-–—:|]\s*(\d+(?:[.,]\d{1,2})?\s*USDT?)\s*\((?:Kho|Stock):\s*([\d,.]+)\)\s*$""")
@@ -239,6 +240,7 @@ object ShopPriceParser {
             if (codePlan.containsMatchIn(plan)) append(" · Mã/link")
             if (category == "Turnitin" && plan.contains("no ai")) append(" · Không AI")
             if (category == "Turnitin" && plan.contains("have ai")) append(" · Có AI")
+            if (education.containsMatchIn(plan)) append(" · Edu")
             quota.find(plan)?.let { append(" · " + it.value.replace(" ", "")) }
         }
         val offer = parseSingleLine(tag.groupValues[1], user, name, plan) ?: return emptyList()
