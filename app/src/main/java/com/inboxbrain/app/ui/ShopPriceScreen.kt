@@ -64,6 +64,7 @@ private fun ShopPriceReady(onOpenConv: (Long) -> Unit) {
     var editingOffer by remember { mutableStateOf<ShopOffer?>(null) }
     var usernameInput by remember { mutableStateOf("") }
 
+    var monthlyOnly by remember { mutableStateOf(false) }
     var recentOnly by remember { mutableStateOf(true) }
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
@@ -72,14 +73,16 @@ private fun ShopPriceReady(onOpenConv: (Long) -> Unit) {
             now = System.currentTimeMillis()
         }
     }
-    val categories = remember(offers, recentOnly, now) {
+    val categories = remember(offers, recentOnly, now, monthlyOnly) {
         val ranked = ShopRanking.groups(offers, if (recentOnly) now - 604_800_000L else 0L)
-        val realGroups = ranked.mapValues { (key, sorted) ->
+        val realGroups = ranked.mapValues { (_, rows) ->
+            if (monthlyOnly) rows.filter { ShopRanking.term(it) == ShopRanking.MONTH } else rows
+        }.filterValues { it.isNotEmpty() }.mapValues { (key, sorted) ->
             val first = sorted.first()
             val available = sorted.filter { it.price_vnd > 0L && it.stock_status != "Hết hàng" }
             ShopCategoryGroup(
                 productKey = key,
-                displayName = "${first.product_name} · ${first.unit_label}",
+                displayName = first.product_name + " · " + first.product_key.substringAfter("|", first.unit_label),
                 icon = ShopPriceParser.iconForCategory(first.product_name),
                 offers = sorted,
                 bestOffer = available.firstOrNull(),
@@ -88,7 +91,8 @@ private fun ShopPriceReady(onOpenConv: (Long) -> Unit) {
         }
 
         realGroups.values.sortedWith(
-            compareByDescending<ShopCategoryGroup> { it.shopCount }
+            compareByDescending<ShopCategoryGroup> { it.bestOffer?.let(ShopRanking::term) == ShopRanking.MONTH }
+                .thenByDescending { it.shopCount }
                 .thenBy { it.displayName.lowercase() }
         )
     }
@@ -245,11 +249,18 @@ private fun ShopPriceReady(onOpenConv: (Long) -> Unit) {
     }
 
     val filteredCategories = remember(categories, query) {
-        val qFold = Folding.fold(query.trim())
-        if (qFold.isBlank()) categories
-        else categories.filter { g ->
-            Folding.fold(g.displayName).contains(qFold) ||
-                g.offers.any { Folding.fold(it.shop_name).contains(qFold) || Folding.fold(it.raw_line).contains(qFold) }
+        val terms = Folding.fold(query.trim()).split(Regex("""\s+""")).filter { it.isNotBlank() }
+        if (terms.isEmpty()) categories
+        else categories.mapNotNull { group ->
+            val matches = group.offers.filter { offer ->
+                val text = Folding.fold(listOf(group.displayName, offer.shop_name, offer.raw_line,
+                    ShopRanking.term(offer)).joinToString(" "))
+                terms.all { it in text }
+            }
+            if (matches.isEmpty()) return@mapNotNull null
+            val priced = matches.filter(ShopRanking::available)
+            group.copy(offers = matches, bestOffer = priced.firstOrNull(),
+                shopCount = priced.distinctBy(ShopRanking::seller).size)
         }
     }
 
@@ -266,7 +277,8 @@ private fun ShopPriceReady(onOpenConv: (Long) -> Unit) {
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
-                    if (realCount > 0) "$realCount mục có giá · so theo đơn vị"
+                    if (realCount > 0) "$realCount mục · ưu tiên 1 tháng"
+                    else if (monthlyOnly) "Chưa có gói 1 tháng trong thời gian chọn"
                     else if (offers.isNotEmpty() && recentOnly) "Chưa có giá trong 7 ngày qua" else "Nhập lịch sử hoặc dán báo giá từ bot",
                     style = MaterialTheme.typography.labelMedium,
                     color = if (realCount > 0) BrandColors.Emerald else BrandColors.Muted,
@@ -291,9 +303,10 @@ private fun ShopPriceReady(onOpenConv: (Long) -> Unit) {
         SyncUi(teleConvs)
         TelegramImport(teleConvs.mapNotNull(com.inboxbrain.app.work.ShopSync::page).distinct())
         if (offers.isNotEmpty()) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(recentOnly, { recentOnly = true }, { Text("7 ngày qua") })
-                FilterChip(!recentOnly, { recentOnly = false }, { Text("Cả lịch sử") })
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                item { FilterChip(monthlyOnly, { monthlyOnly = !monthlyOnly }, { Text("Chỉ 1 tháng") }) }
+                item { FilterChip(recentOnly, { recentOnly = true }, { Text("7 ngày qua") }) }
+                item { FilterChip(!recentOnly, { recentOnly = false }, { Text("Cả lịch sử") }) }
             }
         }
 
@@ -308,7 +321,7 @@ private fun ShopPriceReady(onOpenConv: (Long) -> Unit) {
                 unfocusedBorderColor = BrandColors.Border,
             ),
             singleLine = true,
-            placeholder = { Text("Tìm sản phẩm (Spotify, Claude API...)") },
+            placeholder = { Text("Tìm gói, ví dụ Claude API Sonnet 10M") },
             trailingIcon = {
                 if (query.isNotEmpty()) {
                     TextButton(onClick = { query = "" }) { Text("✕") }
@@ -321,7 +334,8 @@ private fun ShopPriceReady(onOpenConv: (Long) -> Unit) {
         if (filteredCategories.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                 Text(
-                    if (query.isBlank()) "Chưa có báo giá. Nhập lịch sử Telegram hoặc chờ shop gửi tin có giá."
+                    if (monthlyOnly && query.isBlank()) "Không có gói 1 tháng. Bỏ lọc để xem kỳ hạn khác."
+                    else if (query.isBlank()) "Chưa có báo giá. Nhập lịch sử Telegram hoặc chờ shop gửi tin có giá."
                     else "Chưa có báo giá khớp với \"$query\".",
                     style = MaterialTheme.typography.bodyMedium,
                     color = BrandColors.Muted,
@@ -369,14 +383,14 @@ private fun CategoryCard(
                     "${group.icon} ${group.displayName}",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    maxLines = 1,
+                    maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(3.dp))
                 if (best != null) {
-                    val unitPriceText = best.unit_price_display.ifBlank { best.price_display }
+                    val unitPriceText = best.price_display + " · " + ShopRanking.term(best)
                     Text(
-                        "Giá đã báo từ $unitPriceText",
+                        "$unitPriceText",
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Bold,
                         color = BrandColors.Emerald,
@@ -415,18 +429,17 @@ private fun ShopCategoryDetail(
     onSetUsername: (ShopOffer) -> Unit,
     onViewThread: (Long) -> Unit,
 ) {
-    fun term(o: ShopOffer) = when (val duration = o.plan_duration.substringBefore(" · ")) {
-        "30 ngày", "1 tháng" -> "1 tháng / 30 ngày"
-        "" -> "Chưa rõ kỳ hạn"
-        else -> duration
-    }
+    fun term(o: ShopOffer) = ShopRanking.term(o)
     val terms = category.offers.map { term(it) }.distinct().sortedBy { it != "1 tháng / 30 ngày" }
-    var selectedTerm by remember(category.productKey) { mutableStateOf<String?>(null) }
+    var selectedTerm by remember(category.productKey) {
+        mutableStateOf(ShopRanking.MONTH.takeIf { category.offers.any { ShopRanking.available(it) && term(it) == ShopRanking.MONTH } })
+    }
     LaunchedEffect(terms) {
         if (selectedTerm != null && terms.none { it == selectedTerm }) selectedTerm = null
     }
     val visible = category.offers.filter { selectedTerm == null || term(it) == selectedTerm }
-    val sellers = visible.filter { it.stock_status != "Hết hàng" }.map { ShopRanking.seller(it) }.distinct().size
+    val lowest = ShopRanking.lowest(visible)
+    val sellers = visible.filter(ShopRanking::available).map { ShopRanking.seller(it) }.distinct().size
     Column(Modifier.fillMaxSize()) {
         Row(
             Modifier.fillMaxWidth().padding(bottom = 6.dp),
@@ -437,9 +450,9 @@ private fun ShopCategoryDetail(
             Column(Modifier.weight(1f)) {
                 Text(
                     "${category.icon} ${category.displayName}",
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    maxLines = 1,
+                    maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
@@ -473,7 +486,8 @@ private fun ShopCategoryDetail(
         }
         Spacer(Modifier.height(6.dp))
 
-        Text("Giá theo tin đã lưu. Mở shop để kiểm tra tồn kho hiện tại.",
+        Text(if (lowest == null) "Chưa đủ báo giá tương đương từ 2 shop. Thông tin do shop đăng."
+            else "So tổng tiền cùng gói. Chất lượng và tồn kho chưa xác minh.",
             style = MaterialTheme.typography.bodySmall, color = BrandColors.Muted)
         Spacer(Modifier.height(6.dp))
         LazyColumn(
@@ -482,7 +496,7 @@ private fun ShopCategoryDetail(
             contentPadding = PaddingValues(bottom = 12.dp),
         ) {
             itemsIndexed(visible, key = { _, o -> o.id }) { idx, offer ->
-                val isCheapest = idx == 0 && offer.price_vnd > 0L && offer.stock_status != "Hết hàng"
+                val isCheapest = ShopRanking.available(offer) && offer.price_vnd == lowest
                 SellerRankCard(
                     rank = idx + 1,
                     offer = offer,
@@ -505,7 +519,7 @@ private fun SellerRankCard(
     onSetUsername: () -> Unit,
     onViewThread: () -> Unit,
 ) {
-    val unitPriceText = offer.unit_price_display.ifBlank { offer.price_display }
+    val unitPriceText = offer.price_display
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
@@ -526,7 +540,7 @@ private fun SellerRankCard(
                     color = if (isCheapest) BrandColors.Emerald else Color(0xFFE5E7EB),
                 ) {
                     Text(
-                        if (isCheapest) "Giá báo thấp nhất" else "#$rank",
+                        if (isCheapest) "Thấp nhất cùng gói" else "Báo giá $rank",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
                         color = if (isCheapest) Color.White else BrandColors.Ink,
@@ -597,8 +611,8 @@ private fun SellerRankCard(
                         color = if (isCheapest) BrandColors.Emerald else BrandColors.Ink,
                     )
                     val packInfo = if (offer.price_vnd == 0L) offer.plan_duration else buildString {
-                        if (offer.plan_duration.isNotBlank()) append("${offer.plan_duration}: ")
-                        append(offer.price_display)
+                        append(offer.plan_duration.ifBlank { ShopRanking.term(offer) })
+                        if (offer.unit_label != "tháng" && offer.unit_qty > 1) append("\n" + offer.unit_price_display)
                     }
                     Text(packInfo, style = MaterialTheme.typography.bodySmall, color = BrandColors.Muted)
                 }

@@ -67,6 +67,11 @@ object ShopPriceParser {
     // Nhom danh muc san pham chuan de bam vao 1 muc (vd Spotify, Claude API, ChatGPT Plus)
     // la gom chung tat ca cac ben ban thu do!
     private val categoryRules: List<Pair<Regex, String>> = listOf(
+        Regex("""\bopenrouter\b""") to "OpenRouter API",
+        Regex("""\bapi\b.*\b(?:gemini|google ai)\b|\bgemini\b.*\bapi\b""") to "Gemini API",
+        Regex("""\b(?:deepseek|deep seek)\b.*\bapi\b|\bapi\b.*\bdeepseek\b""") to "DeepSeek API",
+        Regex("""\b(?:claude|anthropic)\b.*\bapi\b|\bapi\b.*\banthropic\b""") to "Claude API",
+        Regex("""\b(?:gpt|codex|openai)\b.*\bapi\b|\bapi\b.*\bgpt\b""") to "OpenAI API",
         Regex("""\bgrammarly\b""") to "Grammarly",
         Regex("""\bzoom\s*pro\b""") to "Zoom Pro",
         Regex("""\bapi\b.*\bclaude\b""") to "Claude API",
@@ -269,7 +274,7 @@ object ShopPriceParser {
         title: String, price: String?, user: String?, count: String?, folded: String, original: String,
     ): List<ParsedShopOffer> {
         val category = detectCategoryInText(title) ?: return emptyList()
-        val plan = Folding.fold(title).replace(warranty, "")
+        val plan = Folding.fold(title).let { if ("API" in category) it else it.replace(warranty, "") }
         val name = buildString {
             append(category)
             if (category in tiered) tier.find(plan)?.let { append(" " + it.value.uppercase().replace("+", " Plus")) }
@@ -277,7 +282,7 @@ object ShopPriceParser {
             if (category == "Turnitin" && plan.contains("no ai")) append(" · Không AI")
             if (category == "Turnitin" && plan.contains("have ai")) append(" · Có AI")
             if (education.containsMatchIn(plan)) append(" · Edu")
-            quota.find(plan)?.let { append(" · " + it.value.replace(" ", "")) }
+            if (!category.contains("API")) quota.find(plan)?.let { append(" · " + it.value.replace(" ", "")) }
         }
         val offer = parseSingleLine(price.orEmpty(), user, name, plan, soldNotice = price == null)
             ?: return emptyList()
@@ -368,13 +373,13 @@ object ShopPriceParser {
             val separate = Regex("""\s+[-–—]\s+""").split(line)
             val rows = if (separate.size > 1 && separate.all { hasProduct(it) && hasPrice(Folding.fold(it)) }) separate
                 else if (pieces.size > 1 && pieces.count { hasPrice(Folding.fold(it)) } > 1 &&
-                !(line.contains('$') && Folding.fold(line).contains("credit"))) pieces else listOf(line)
+                !(line.contains('$') && (Folding.fold(line).contains("credit") || hasProduct(line) && pieces.count { hasProduct(it) } == 1))) pieces else listOf(line)
             for (piece in rows) {
                 val row = piece.trim()
                 val folded = Folding.fold(row)
                 if (unrelated.containsMatchIn(folded)) continue
                 val cat = detectCategoryInText(row)
-                val priced = hasPrice(folded)
+                val priced = hasPrice(if (cat?.contains("API") == true) ApiPlan.saleText(folded) else folded)
                 if (cat != null) {
                     header = cat
                     headerPlan = if (!priced) folded else ""
@@ -396,7 +401,7 @@ object ShopPriceParser {
         val folded = Folding.fold(raw)
         return categoryRules.firstNotNullOfOrNull { (re, label) ->
             if (re.containsMatchIn(folded)) label else null
-        }
+        } ?: if (Regex("""\bapi\b""").containsMatchIn(folded)) "API khác" else null
     }
 
     private fun parseSingleLine(
@@ -410,24 +415,26 @@ object ShopPriceParser {
 
         // 1) Phan biet gia ban VND vs dung luong credit USD (vd: "Claude API 10$ credit - 180k")
         val vndPrice = parseVndPrice(folded)
-        val usdPrice = parseUsdPrice(folded)
         val isApiLine = folded.contains("api") || folded.contains("credit") || folded.contains("balance") ||
             (inheritedCategory?.contains("API", ignoreCase = true) == true)
 
+        val usdPrice = parseUsdPrice(if (isApiLine) ApiPlan.saleText(folded) else folded)
+        val quotaText = if (isApiLine) ApiPlan.explicitCredit("$headerPlan $folded") else null
         val price: Pair<Long, String>
-        var apiCreditUsd: Double? = null
+        var apiCreditUsd: Double? = quotaText?.let { parseCreditUsdAmount(it) }
 
         if (soldNotice) {
             price = 0L to "Không báo giá"
         } else if (vndPrice != null) {
             price = vndPrice
-            val creditVal = parseCreditUsdAmount(folded)
+            val creditVal = apiCreditUsd ?: parseCreditUsdAmount(folded)
                 ?: if (inheritedCategory?.endsWith("API") == true) parseCreditUsdAmount(headerPlan) else null
             if (creditVal != null && creditVal > 0.0 && isApiLine) {
                 apiCreditUsd = creditVal
             }
         } else if (usdPrice != null) {
-            if (isApiLine && (folded.contains("credit") || folded.contains("balance"))) return null
+            if (isApiLine && quotaText == null && (folded.contains("credit") || folded.contains("balance"))) return null
+            if (isApiLine && apiCreditUsd == null) apiCreditUsd = parseCreditUsdAmount(headerPlan)
             price = usdPrice
         } else {
             return null
@@ -435,7 +442,8 @@ object ShopPriceParser {
 
         if (!soldNotice && price.first !in 1_000L..500_000_000L) return null
 
-        val durationInfo = parseDurationInfo(folded.replace(warranty, "")) ?: parseDurationInfo(headerPlan.replace(warranty, ""))
+        val planText = "$folded $headerPlan".replace(warranty, "")
+        val durationInfo = parseDurationInfo(if (isApiLine) ApiPlan.stripQuota(planText) else planText)
         val stock = when {
             reportsSoldOut(folded) -> "Hết hàng"
             inStockRe.containsMatchIn(folded) -> "Còn hàng"
@@ -460,9 +468,10 @@ object ShopPriceParser {
             else -> baseCategory
         }
 
+        val details = if (baseCategory.contains("API")) ApiPlan.details("$headerPlan $folded", apiCreditUsd) else ""
         val productKey = Folding.fold(categoryName)
             .replace(Regex("[^a-z0-9]+"), " ")
-            .trim()
+            .trim() + if (details.isBlank()) "" else "|$details"
         if (productKey.isBlank()) return null
 
         // 3) Tinh gia theo TUNG DON VI (unitPriceVnd) de xep dung ben ban re nhat!
@@ -477,7 +486,7 @@ object ShopPriceParser {
         val planLabel = when {
             apiCreditUsd != null -> {
                 val cStr = if (apiCreditUsd % 1.0 == 0.0) apiCreditUsd.toInt().toString() else apiCreditUsd.toString()
-                "${cStr}$ credit"
+                listOfNotNull(durationInfo?.label, "${cStr}$ credit").joinToString(" · ")
             }
             durationInfo != null -> durationInfo.label
             unitCalc.qty > 1.0 -> "${unitCalc.qty.toInt()} ${unitCalc.label}"
@@ -496,7 +505,7 @@ object ShopPriceParser {
             unitPriceDisplay = if (soldNotice) "" else "${formatVnd(unitCalc.unitPriceVnd)} / ${unitCalc.label}",
             stockStatus = stock,
             shopUsername = username,
-            rawLine = rawLine.take(200),
+            rawLine = if (headerPlan.isNotBlank() && isApiLine) "$headerPlan · $rawLine".take(240) else rawLine.take(200),
         )
     }
 
@@ -577,7 +586,7 @@ object ShopPriceParser {
     }
 
     internal fun parseVndPrice(text: String): Pair<Long, String>? {
-        val folded = text.replace(Regex("""\b\d+(?:[.,]\d+)?k\s*(?:credits?|cre|tokens?|videos?|gb|tb)\b"""), " ")
+        val folded = ApiPlan.stripUsage(text).replace(Regex("""\b\d+(?:[.,]\d+)?k\s*(?:credits?|cre|tokens?|videos?|gb|tb)\b"""), " ")
         vndTrShortRe.find(folded)?.let { m ->
             val whole = m.groupValues[1].toLongOrNull() ?: return@let
             val fracStr = m.groupValues[2]
