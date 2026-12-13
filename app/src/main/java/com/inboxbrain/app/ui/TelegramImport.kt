@@ -41,7 +41,7 @@ internal fun TelegramImport(savedPages: List<String>) {
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
         scope.launch {
             busy = true
-            note = "Đang đọc lịch sử Telegram…"
+            note = "Đang đọc báo giá…"
             try {
                 val scanned = withContext(Dispatchers.IO) {
                     var chats = 0
@@ -106,7 +106,7 @@ internal fun TelegramImport(savedPages: List<String>) {
         TextButton(onClick = { manual = true }, enabled = !busy) { Text("Dán giá") }
     }
     Text(
-        note.ifBlank { "Chọn result.json từ Telegram Desktop · Xuất dữ liệu → JSON. Chỉ lưu báo giá bạn chọn trên máy." },
+        note.ifBlank { "Nhập JSON Telegram hoặc bảng giá Zalo đã chuẩn hóa. Chọn nguồn để lưu trên máy." },
         style = MaterialTheme.typography.bodySmall, color = BrandColors.Muted,
         modifier = Modifier.padding(bottom = 8.dp),
     )
@@ -131,7 +131,8 @@ internal fun TelegramImport(savedPages: List<String>) {
                             Checkbox(i in selected, onCheckedChange = null)
                             Spacer(Modifier.width(10.dp))
                             Column {
-                                Text("${shop.title} · ${shop.quotes.size} giá", style = MaterialTheme.typography.titleSmall)
+                                Text("${ShopLinks.source(shop.pkg)} · ${shop.title} · ${shop.quotes.size} giá", style = MaterialTheme.typography.titleSmall)
+                                shop.destination.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                                 val q = shop.quotes.maxBy { it.time }
                                 q.offer.saleUrl?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                                 Text("${q.offer.productName} · ${q.offer.planDuration} · ${q.offer.priceDisplay} · ${TimeFormat.fullTime(q.time)}",

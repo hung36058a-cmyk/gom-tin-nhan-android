@@ -70,12 +70,14 @@ object TelegramHistory {
             var title = ""
             var type = ""
             var hasMessages = false
+            var shopUrl = ""
             val newest = linkedMapOf<Triple<String, String, String>, HistoryQuote>()
             reader.beginObject()
             while (reader.hasNext()) {
                 when (reader.nextName()) {
                     "id" -> id = reader.scalar()
                     "name" -> title = reader.scalar()
+                    "shop_url" -> shopUrl = reader.scalar()
                     "type" -> type = reader.scalar()
                     "personal_information" -> {
                         reader.beginObject()
@@ -131,7 +133,10 @@ object TelegramHistory {
             chats++
             if (newest.isEmpty()) return
             val name = title.ifBlank { "Telegram $id" }
-            shops += HistoryShop("$type:${id.ifBlank { name }}", name, newest.values.toList())
+            val zalo = type == "zalo_group"
+            val contact = if (zalo) ShopLinks.https(shopUrl).orEmpty() else ""
+            shops += HistoryShop("$type:${id.ifBlank { name }}", name, newest.values.toList(),
+                if (zalo) ShopLinks.ZALO else ShopLinks.TELEGRAM, contact)
         }
 
         readChat(true)

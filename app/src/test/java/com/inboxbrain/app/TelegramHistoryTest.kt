@@ -15,6 +15,16 @@ import com.inboxbrain.app.domain.WebPrices
 import org.jsoup.Jsoup
 
 class TelegramHistoryTest {
+    @Test fun localGroupSheetPreservesDateAndSource() {
+        val sheet = """{"type":"zalo_group","id":"demo","name":"Example Store","shop_url":"https://zalo.me/g/sample","messages":[{"id":1,"date_unixtime":"1700000000","type":"message","text":"CapCut Pro: 49k - Canva Pro: 17k"}]}"""
+        val shop = TelegramHistory.scan(sheet.reader()).shops.single()
+        assertEquals(ShopLinks.ZALO, shop.pkg)
+        assertEquals("https://zalo.me/g/sample", shop.destination)
+        assertEquals(listOf(49000L,17000L), shop.quotes.map { it.offer.priceVnd })
+        assertEquals(1700000000000L, shop.quotes.first().time)
+        assertEquals("Hết hàng", ShopPriceParser.parseOffers("Veo3 Pro 350k/1 năm (HẾT HÀNG)").single().stockStatus)
+    }
+
     @Test fun zaloAndShopDestinations() {
         assertTrue(ShopPriceParser.isShopSource("com.zing.zalo"))
         assertFalse(ShopPriceParser.isShopSource("com.example.other"))

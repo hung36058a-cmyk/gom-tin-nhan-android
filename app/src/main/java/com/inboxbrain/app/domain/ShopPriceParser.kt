@@ -119,6 +119,8 @@ object ShopPriceParser {
         Regex("""\b(?:chat\s*)?gpt\s*plus\b""") to "ChatGPT Plus",
         Regex("\\bspotify\\b", RegexOption.IGNORE_CASE) to "Spotify",
         Regex("\\bchat\\s*gpt\\b", RegexOption.IGNORE_CASE) to "ChatGPT",
+        Regex("""\bveo\s*3\s*pro\b""") to "Veo 3 Pro",
+        Regex("""\bveo\s*3\s*ultra\b""") to "Veo 3 Ultra",
         Regex("""\bclaude\s*pro\b""") to "Claude Pro",
         Regex("\\bclaude\\b", RegexOption.IGNORE_CASE) to "Claude",
         Regex("\\bcursor\\b", RegexOption.IGNORE_CASE) to "Cursor Pro",
@@ -363,7 +365,9 @@ object ShopPriceParser {
             if (line.isBlank()) continue
             val pieces = separator.split(line)
             // Keep "Claude Pro | 1 tháng | 120k" together, split independent priced columns.
-            val rows = if (pieces.size > 1 && pieces.count { hasPrice(Folding.fold(it)) } > 1 &&
+            val separate = Regex("""\s+[-–—]\s+""").split(line)
+            val rows = if (separate.size > 1 && separate.all { hasProduct(it) && hasPrice(Folding.fold(it)) }) separate
+                else if (pieces.size > 1 && pieces.count { hasPrice(Folding.fold(it)) } > 1 &&
                 !(line.contains('$') && Folding.fold(line).contains("credit"))) pieces else listOf(line)
             for (piece in rows) {
                 val row = piece.trim()
