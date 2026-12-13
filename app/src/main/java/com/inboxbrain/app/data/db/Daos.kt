@@ -77,7 +77,7 @@ interface InboxDao {
     @Query("SELECT COUNT(DISTINCT product_key) FROM shop_offers o JOIN conversations c ON c.id = o.conv_id JOIN messages m ON m.id = o.msg_id WHERE c.is_shop = 1 AND m.nkey NOT GLOB 'demo_*'")
     fun observeShopCategoryCount(): Flow<Int>
 
-    @Query("SELECT * FROM conversations WHERE app_pkg LIKE '%telegram%' OR app_pkg LIKE '%gram%' OR app_pkg LIKE '%nekox%' ORDER BY last_ts DESC")
+    @Query("SELECT * FROM conversations WHERE app_pkg IN ('com.zing.zalo','shop.web') OR app_pkg LIKE '%telegram%' OR app_pkg LIKE '%gram%' OR app_pkg LIKE '%nekox%' ORDER BY last_ts DESC")
     fun observeTelegramConversations(): Flow<List<Conversation>>
 
     @Query("SELECT * FROM conversations WHERE unread_count > 0 AND is_shop = 0 AND app_pkg NOT IN (:media) ORDER BY last_ts DESC LIMIT 100")
@@ -185,7 +185,7 @@ interface InboxDao {
     """)
     fun observeShopOffers(): Flow<List<SourcedOffer>>
 
-    @Query("UPDATE shop_offers SET shop_username = :username WHERE conv_id = :convId")
+    @Query("UPDATE shop_offers SET shop_username = :username WHERE conv_id = :convId AND shop_username NOT LIKE 'https://%'")
     suspend fun updateOffersUsername(convId: Long, username: String)
 
     @Query("DELETE FROM shop_offers WHERE conv_id = :convId")

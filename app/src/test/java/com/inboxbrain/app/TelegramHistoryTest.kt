@@ -10,8 +10,40 @@ import com.inboxbrain.app.domain.TelegramHistory
 import com.inboxbrain.app.domain.TelegramShopLink
 import org.junit.Assert.*
 import org.junit.Test
+import com.inboxbrain.app.domain.ShopLinks
+import com.inboxbrain.app.domain.WebPrices
+import org.jsoup.Jsoup
 
 class TelegramHistoryTest {
+    @Test fun zaloAndShopDestinations() {
+        assertTrue(ShopPriceParser.isShopSource("com.zing.zalo"))
+        assertFalse(ShopPriceParser.isShopSource("com.example.other"))
+        val shop = TelegramHistory.pasted("Example", "Claude Pro: 150k", 1, "zalo.me/g/example")!!
+        assertEquals(ShopLinks.ZALO, shop.pkg)
+        assertEquals("https://zalo.me/g/example", shop.destination)
+        assertEquals(150000L, shop.quotes.single().offer.priceVnd)
+        assertNull(ShopLinks.https("https://zalo.me/"))
+        assertNull(ShopLinks.https("https://example.com@fake.example/a"))
+        assertNull(ShopLinks.https("javascript:alert(1)"))
+    }
+
+    @Test fun specificSaleLinkOnly() {
+        val line = "Claude Pro 1 tháng 150k"
+        val url = "https://example.com/claude/999k"
+        assertEquals(url, ShopPriceParser.parseOffers("$line $url").single().saleUrl)
+        assertNull(ShopPriceParser.parseOffers("$line\nHỗ trợ: $url").single().saleUrl)
+        assertEquals(150000L, ShopPriceParser.parseVndPrice("9k credits 150k")?.first)
+    }
+
+    @Test fun publicPageSkipsAmbiguousPrices() {
+        val base = "https://example.com/list"
+        val doc = Jsoup.parse("""<article><a href="/pro">Claude Pro 1 tháng</a> <del>230k</del> 150k</article>
+            <article>ChatGPT Plus 100k 200k</article>""", base)
+        val offer = WebPrices.parse(doc, base, 1)!!.quotes.single().offer
+        assertEquals("https://example.com/pro", offer.saleUrl)
+        assertEquals(150000L, offer.priceVnd)
+    }
+
     @Test
     fun targetsOnlySpecificTelegramChats() {
         assertEquals("tg://resolve?domain=sample_bot", TelegramShopLink.uri("https://t.me/sample_bot"))

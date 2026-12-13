@@ -12,8 +12,8 @@ android {
         applicationId = "com.inboxbrain.app"
         minSdk = 30
         targetSdk = 34
-        versionCode = 16
-        versionName = "0.5.6"
+        versionCode = 17
+        versionName = "0.5.7"
     }
 
     signingConfigs {
@@ -69,6 +69,7 @@ dependencies {
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.mediapipe.tasks.genai)
 
+    implementation("org.jsoup:jsoup:1.18.3")
     implementation("com.google.code.gson:gson:2.11.0")
     testImplementation("junit:junit:4.13.2")
 }

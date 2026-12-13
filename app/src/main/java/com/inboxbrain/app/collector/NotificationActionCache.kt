@@ -10,6 +10,8 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import com.inboxbrain.app.domain.TelegramShopLink
+import com.inboxbrain.app.domain.ShopLinks
+import com.inboxbrain.app.domain.ShopPriceParser
 import java.util.concurrent.ConcurrentHashMap
 
 data class CachedNotiAction(
@@ -65,11 +67,19 @@ object NotificationActionCache {
 
     // A successful dispatch opens a specific chat. Never launch just the app for a shop.
     fun openShop(ctx: Context, pkg: String, threadKey: String, target: String): Boolean {
-        val link = TelegramShopLink.uri(target)
+        val url = ShopLinks.https(target)
+        val link = url ?: if (ShopPriceParser.isTelegram(pkg)) TelegramShopLink.uri(target) else null
         if (link != null) {
             try {
                 ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)).apply {
-                    setPackage(pkg)
+                    val app = when (ShopLinks.host(link)) {
+                        "zalo.me" -> ShopLinks.ZALO
+                        "t.me", "telegram.me" -> if (ShopPriceParser.isTelegram(pkg)) pkg else ShopLinks.TELEGRAM
+                        else -> if (url == null) pkg else null
+                    }
+                    if (app != null && (url == null || Intent(Intent.ACTION_VIEW, data).setPackage(app).resolveActivity(ctx.packageManager) != null)) {
+                        setPackage(app)
+                    }
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 })
                 return true
@@ -79,6 +89,7 @@ object NotificationActionCache {
                 // Some clients restrict external activities.
             }
         }
+        if (link != null) return false
         val action = cache[threadKey]?.contentIntent ?: return false
         return try {
             action.send()

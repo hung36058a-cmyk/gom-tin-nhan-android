@@ -83,7 +83,7 @@ class NotiCollectorService : NotificationListenerService() {
 
         val isGroupSummary = (sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0
         val isTele = ShopPriceParser.isTelegram(pkg)
-        if (isGroupSummary && !isTele) return
+        if (isGroupSummary && !ShopPriceParser.isShopSource(pkg)) return
 
         val postTime = sbn.postTime
         val enabled = Prefs.isAppEnabled(this, pkg)
@@ -111,7 +111,7 @@ class NotiCollectorService : NotificationListenerService() {
         }
 
         try {
-            items.firstOrNull()?.let { first ->
+            if (!isGroupSummary) items.firstOrNull()?.let { first ->
                 val normTitle = ThreadNormalizer.normalizeTitle(first.title, first.pkg)
                 val tk = ThreadNormalizer.threadKey(first.pkg, normTitle)
                 NotificationActionCache.put(tk, sbn.notification, postTime)

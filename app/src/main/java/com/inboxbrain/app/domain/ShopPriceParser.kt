@@ -16,6 +16,7 @@ data class ParsedShopOffer(
     val stockStatus: String,
     val shopUsername: String?,
     val rawLine: String,
+    val saleUrl: String? = null,
 )
 
 // Bo boc san pham & gia theo TUNG DON VI cho cac shop/bot Telegram ban acc, API, goi SaaS gia re.
@@ -165,6 +166,8 @@ object ShopPriceParser {
     private val outOfStockRe = Regex("\\b(?:het hang|het so luong|khong con hang|out of stock|sold out|tam het|het kho)\\b", RegexOption.IGNORE_CASE)
     private val inStockRe = Regex("\\b(?:con hang|in stock|san hang|co hang)\\b", RegexOption.IGNORE_CASE)
 
+    fun isShopSource(pkg: String) = pkg == ShopLinks.ZALO || isTelegram(pkg)
+
     fun isTelegram(pkg: String): Boolean {
         val p = pkg.lowercase()
         return p.contains("telegram") ||
@@ -200,11 +203,13 @@ object ShopPriceParser {
     }
 
     fun looksLikeShop(pkg: String, title: String, body: String): Boolean {
-        if (!isTelegram(pkg)) return false
+        if (!isShopSource(pkg)) return false
         val fTitle = Folding.fold(title)
-        val fBody = Folding.fold(body).replace("₫", "d")
+        val fBody = Folding.fold(ShopLinks.withoutUrls(body)).replace("₫", "d")
         val hasPrice = parseVndPrice(fBody) != null || parseUsdPrice(fBody) != null
         if (!hasPrice) return false
+        if (pkg == ShopLinks.ZALO && !shopTitleCueRe.containsMatchIn(fTitle) &&
+            !Regex("""\b(?:gia ban|bang gia|ton kho|mua ngay|con hang|het hang)\b""").containsMatchIn(fBody)) return false
         return hasProduct(body) || hasProduct(title) ||
             shopTitleCueRe.containsMatchIn(fTitle) || shopBodyCueRe.containsMatchIn(fBody)
     }
@@ -295,6 +300,13 @@ object ShopPriceParser {
 
     // Only known products in automatic scans. Explicitly selected shops can use custom labels.
     fun parseOffers(body: String, convTitle: String = "", knownOnly: Boolean = false): List<ParsedShopOffer> {
+        val clean = ShopLinks.withoutUrls(body).replace("₫", "đ")
+        val quotes = parseText(clean, convTitle, knownOnly)
+        if (!body.contains("https://")) return quotes
+        return quotes.map { it.copy(saleUrl = ShopLinks.productUrl(body, it.rawLine, quotes.size == 1)) }
+    }
+
+    private fun parseText(body: String, convTitle: String, knownOnly: Boolean): List<ParsedShopOffer> {
         val full = Folding.fold(body)
         if (knownOnly && receipt.containsMatchIn(full)) return emptyList()
         val globalUser = extractUsername(body) ?: extractUsername(convTitle)
@@ -560,7 +572,8 @@ object ShopPriceParser {
         }
     }
 
-    internal fun parseVndPrice(folded: String): Pair<Long, String>? {
+    internal fun parseVndPrice(text: String): Pair<Long, String>? {
+        val folded = text.replace(Regex("""\b\d+(?:[.,]\d+)?k\s*(?:credits?|cre|tokens?|videos?|gb|tb)\b"""), " ")
         vndTrShortRe.find(folded)?.let { m ->
             val whole = m.groupValues[1].toLongOrNull() ?: return@let
             val fracStr = m.groupValues[2]

@@ -89,9 +89,9 @@ fun ThreadScreen(
                 actions = {
                     conv?.let { c ->
                         TextButton(onClick = {
-                            if (c.is_shop && ShopPriceParser.isTelegram(c.app_pkg)) {
+                            if (c.is_shop) {
                                 if (!NotificationActionCache.openShop(ctx, c.app_pkg, c.thread_key, c.shop_username)) {
-                                    android.widget.Toast.makeText(ctx, "Gắn @bot trong tab Shop để mở đúng cuộc trò chuyện.", android.widget.Toast.LENGTH_LONG).show()
+                                    android.widget.Toast.makeText(ctx, "Gắn link bán hàng trong tab Shop để mở đúng cuộc trò chuyện.", android.widget.Toast.LENGTH_LONG).show()
                                 }
                             } else NotificationActionCache.openConversation(
                                 ctx = ctx,
@@ -163,7 +163,7 @@ fun ThreadScreen(
                 ) { Text("✨ Tóm tắt") }
 
                 conv?.let { c ->
-                    if (ShopPriceParser.isTelegram(c.app_pkg)) {
+                    if (ShopPriceParser.isShopSource(c.app_pkg)) {
                         OutlinedButton(onClick = {
                             val next = !c.is_shop
                             scope.launch {

@@ -19,6 +19,8 @@ import com.inboxbrain.app.core.Graph
 import com.inboxbrain.app.domain.HistoryScan
 import com.inboxbrain.app.domain.HistoryShop
 import com.inboxbrain.app.domain.TelegramHistory
+import com.inboxbrain.app.domain.WebPrices
+import com.inboxbrain.app.domain.ShopLinks
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -26,7 +28,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun TelegramImport() {
+internal fun TelegramImport(savedPages: List<String>) {
+    var web by remember { mutableStateOf(false) }
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var report by remember { mutableStateOf<HistoryScan?>(null) }
@@ -98,7 +101,8 @@ internal fun TelegramImport() {
             onClick = { picker.launch(arrayOf("*/*")) },
             enabled = !busy,
             modifier = Modifier.weight(1f),
-        ) { Text("Nhập lịch sử Telegram") }
+        ) { Text("Nhập JSON") }
+        TextButton(onClick = { web = true }, enabled = !busy) { Text("Trang web") }
         TextButton(onClick = { manual = true }, enabled = !busy) { Text("Dán giá") }
     }
     Text(
@@ -115,7 +119,7 @@ internal fun TelegramImport() {
             text = {
                 LazyColumn(Modifier.heightIn(max = 420.dp)) {
                     item {
-                        Text("${scan.messages} tin · ${scan.chats} cuộc trò chuyện. Kiểm tra tên và giá trước khi lưu. Các tin khác được bỏ qua.")
+                        Text(if (scan.shops.firstOrNull()?.pkg == ShopLinks.WEB) "Chọn từng giá sau khi kiểm tra đường dẫn." else "${scan.messages} tin · ${scan.chats} cuộc trò chuyện. Kiểm tra tên và giá trước khi lưu. Các tin khác được bỏ qua.")
                         TextButton(onClick = {
                             selected = if (selected.size == scan.shops.size) emptySet() else scan.shops.indices.toSet()
                         }) { Text(if (selected.size == scan.shops.size) "Bỏ chọn hết" else "Chọn tất cả") }
@@ -129,7 +133,8 @@ internal fun TelegramImport() {
                             Column {
                                 Text("${shop.title} · ${shop.quotes.size} giá", style = MaterialTheme.typography.titleSmall)
                                 val q = shop.quotes.maxBy { it.time }
-                                Text("${q.offer.productName} · ${q.offer.priceDisplay} · ${TimeFormat.fullTime(q.time)}",
+                                q.offer.saleUrl?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                                Text("${q.offer.productName} · ${q.offer.planDuration} · ${q.offer.priceDisplay} · ${TimeFormat.fullTime(q.time)}",
                                     style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
                         }
@@ -143,18 +148,58 @@ internal fun TelegramImport() {
             dismissButton = { TextButton(onClick = { report = null }, enabled = !busy) { Text("Hủy") } },
         )
     }
+    if (web) {
+        var address by remember { mutableStateOf("") }
+        var error by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { if (!busy) web = false },
+            title = { Text("Đọc giá trang bán") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text("Chỉ tải trang HTTPS công khai bạn chọn. Không gửi tin nhắn. Giá được cập nhật khi bạn đọc lại trang.")
+                    OutlinedTextField(address, { address = it }, label = { Text("https://…") }, enabled = !busy)
+                    if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
+                    if (busy) LinearProgressIndicator()
+                    savedPages.filter { ShopLinks.https(it) != null }.forEach { url ->
+                        TextButton(onClick = { address = url }, enabled = !busy) { Text(url, maxLines = 2) }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(enabled = !busy && ShopLinks.https(address) != null, onClick = {
+                    busy = true
+                    scope.launch {
+                        try {
+                            val page = withContext(Dispatchers.IO) { WebPrices.read(address) }
+                            if (page == null) error = "Chưa tách được giá. Thử trang từng gói hoặc Dán giá."
+                            else {
+                                report = HistoryScan(1, page.quotes.size, page.quotes.map { page.copy(quotes = listOf(it)) })
+                                web = false
+                            }
+                        } catch (e: CancellationException) { throw e }
+                        catch (_: Exception) { error = "Không đọc được trang. Kiểm tra mạng và dùng link cuối sau chuyển hướng." }
+                        finally { busy = false }
+                    }
+                }) { Text("Đọc giá") }
+            },
+            dismissButton = { TextButton(onClick = { web = false }, enabled = !busy) { Text("Hủy") } }
+        )
+    }
     if (manual) {
+        var link by remember { mutableStateOf("") }
         var title by remember { mutableStateOf("") }
         var body by remember { mutableStateOf("") }
-        val shop = remember(title, body) { TelegramHistory.pasted(title, body, System.currentTimeMillis()) }
+        val shop = remember(title, body, link) { TelegramHistory.pasted(title, body, System.currentTimeMillis(), link) }
         AlertDialog(
             onDismissRequest = { if (!busy) manual = false },
-            title = { Text("Dán bảng giá Telegram") },
+            title = { Text("Dán bảng giá") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(title, { title = it }, label = { Text("Tên shop hoặc @bot") }, singleLine = true)
+                    OutlinedTextField(link, { link = it }, label = { Text("Link shop, zalo.me/… hoặc @bot") }, singleLine = true)
                     OutlinedTextField(body, { body = it }, label = { Text("Mỗi gói một dòng") },
                         placeholder = { Text("Claude Pro 1 tháng 150k") }, minLines = 3, maxLines = 6)
+                    shop?.quotes?.take(20)?.forEach { Text("${it.offer.productName} · ${it.offer.planDuration} · ${it.offer.priceDisplay}") }
                     Text(shop?.let { "Nhận ra ${it.quotes.size} giá · ghi theo giờ dán." }
                         ?: "Nhập tên và giá kèm đơn vị như 150k hoặc 6 USD.")
                 }

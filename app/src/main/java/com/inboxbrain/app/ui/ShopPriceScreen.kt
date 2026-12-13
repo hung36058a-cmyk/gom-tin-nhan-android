@@ -31,7 +31,7 @@ import com.inboxbrain.app.data.db.ShopOffer
 import com.inboxbrain.app.data.db.SourcedOffer
 import com.inboxbrain.app.domain.ShopPriceParser
 import com.inboxbrain.app.domain.ShopRanking
-import com.inboxbrain.app.domain.TelegramShopLink
+import com.inboxbrain.app.domain.ShopLinks
 import kotlinx.coroutines.launch
 
 private data class ShopCategoryGroup(
@@ -100,7 +100,7 @@ private fun ShopPriceReady(onOpenConv: (Long) -> Unit) {
         var hidden by remember { mutableStateOf(Prefs.hiddenTelegramChats(ctx)) }
         AlertDialog(
             onDismissRequest = { showTelePicker = false },
-            title = { Text("Chọn shop từ Telegram") },
+            title = { Text("Chọn shop Telegram, Zalo hoặc web") },
             text = {
                 if (teleConvs.isEmpty()) {
                     Text(
@@ -126,7 +126,7 @@ private fun ShopPriceReady(onOpenConv: (Long) -> Unit) {
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Column(Modifier.weight(1f)) {
-                                        Text(c.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("${ShopLinks.source(c.app_pkg)} · ${c.title}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         Text(
                                             if (c.thread_key.startsWith("export:")) "Bảng giá đã nhập" else if (c.is_shop) "Đang là Shop báo giá" else "Đang ở Hộp thư",
                                             style = MaterialTheme.typography.labelSmall,
@@ -166,21 +166,21 @@ private fun ShopPriceReady(onOpenConv: (Long) -> Unit) {
 
     if (editingOffer != null) {
         val target = editingOffer!!
-        val username = TelegramShopLink.username(usernameInput)
+        val username = ShopLinks.normalize(usernameInput, target.pkg)
         AlertDialog(
             onDismissRequest = { editingOffer = null },
-            title = { Text("Gắn @username shop Telegram") },
+            title = { Text("Gắn link bán hàng") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "Nhập @username của \"${target.shop_name}\" (ví dụ: @ten_shop_bot) để bấm vào tên shop là nhảy thẳng sang Telegram.",
+                        "Dán link của ${target.shop_name}. Link riêng trên từng báo giá được ưu tiên.",
                         style = MaterialTheme.typography.bodySmall,
                     )
                     OutlinedTextField(
                         value = usernameInput,
                         onValueChange = { usernameInput = it },
                         singleLine = true,
-                        label = { Text("@username hoặc t.me/username") },
+                        label = { Text("https://… · zalo.me/… · @bot") },
                         isError = usernameInput.isNotBlank() && username == null,
                     )
                 }
@@ -191,7 +191,7 @@ private fun ShopPriceReady(onOpenConv: (Long) -> Unit) {
                     scope.launch {
                         Graph.repo.updateShopUsername(target.conv_id, u)
                         if (!NotificationActionCache.openShop(ctx, target.pkg, "", u)) {
-                            actionNote = "Đã lưu. Không mở được bot trên Telegram."
+                            actionNote = "Đã lưu. Không mở được link."
                         }
                     }
                     editingOffer = null
@@ -225,18 +225,18 @@ private fun ShopPriceReady(onOpenConv: (Long) -> Unit) {
                 }
                 val imported = related.singleOrNull { it.thread_key.startsWith("export:") }
                 val live = related.singleOrNull { !it.thread_key.startsWith("export:") }
-                val target = conv?.shop_username.orEmpty().ifBlank {
+                val target = ShopLinks.https(offer.shop_username) ?: conv?.shop_username.orEmpty().ifBlank {
                     if (conv == live) imported?.shop_username.orEmpty() else ""
                 }
                 val key = if (conv == imported) live?.thread_key else conv?.thread_key
                 actionNote = null
                 if (!NotificationActionCache.openShop(ctx, offer.pkg, key.orEmpty(), target)) {
-                    usernameInput = TelegramShopLink.username(target).orEmpty()
+                    usernameInput = ShopLinks.normalize(target, offer.pkg).orEmpty()
                     editingOffer = offer
                 }
             },
             onSetUsername = { offer ->
-                usernameInput = offer.shop_username
+                usernameInput = teleConvs.find { it.id == offer.conv_id }?.shop_username?.let { ShopLinks.normalize(it, offer.pkg) }.orEmpty()
                 editingOffer = offer
             },
             onViewThread = onOpenConv,
@@ -288,7 +288,7 @@ private fun ShopPriceReady(onOpenConv: (Long) -> Unit) {
         }
 
         TelegramLiveStatus(offers)
-        TelegramImport()
+        TelegramImport(teleConvs.filter { it.app_pkg == ShopLinks.WEB && it.is_shop }.map { it.shop_username }.distinct())
         if (offers.isNotEmpty()) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(recentOnly, { recentOnly = true }, { Text("7 ngày qua") })
@@ -538,7 +538,7 @@ private fun SellerRankCard(
                     Row {
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            "@bot",
+                            "Gắn link",
                             style = MaterialTheme.typography.labelSmall,
                             color = BrandColors.Primary,
                             fontWeight = FontWeight.SemiBold,
@@ -579,7 +579,8 @@ private fun SellerRankCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     val meta = buildString {
-                        if (offer.shop_username.isNotBlank()) append("@${offer.shop_username} · ")
+                        append(ShopLinks.source(offer.pkg) + " · ")
+                        ShopLinks.host(offer.shop_username)?.let { append("$it · ") }
                         append("Mở chat shop")
                     }
                     Text(meta, style = MaterialTheme.typography.labelSmall, color = BrandColors.Muted)
@@ -615,19 +616,19 @@ private fun SellerRankCard(
 private fun TelegramLiveStatus(rows: List<SourcedOffer>) {
     val diag by NotiDiag.state.collectAsState()
     val ctx = LocalContext.current
-    val enabled = Prefs.isAppEnabled(ctx, "org.telegram.messenger")
+    val enabled = listOf(ShopLinks.TELEGRAM, ShopLinks.ZALO).filter { Prefs.isAppEnabled(ctx, it) }.joinToString(" + ") { ShopLinks.source(it) }
     val latest = remember(rows) {
         rows.asSequence().filter {
             !it.source_key.startsWith("export:") && !it.source_message.startsWith("demo_") &&
-                ShopPriceParser.isTelegram(it.offer.pkg)
+                ShopPriceParser.isShopSource(it.offer.pkg)
         }.map { it.offer }.sortedByDescending { it.ts }.take(24).toList()
     }
     var expanded by remember { mutableStateOf(false) }
     val label = when {
-        !enabled -> "Telegram đang tắt trong bộ lọc ứng dụng"
+        enabled.isEmpty() -> "Telegram và Zalo đang tắt trong bộ lọc ứng dụng"
         !diag.listenerConnected -> "Đang chờ kết nối quyền đọc thông báo"
-        latest.isEmpty() -> "Đang nghe Telegram · Chưa nhận giá qua thông báo"
-        else -> "Giá mới nhất qua Telegram · " + TimeFormat.fullTime(latest.first().ts)
+        latest.isEmpty() -> "Đang nghe $enabled · Chưa nhận giá qua thông báo"
+        else -> "Giá mới nhất qua ${ShopLinks.source(latest.first().pkg)} · " + TimeFormat.fullTime(latest.first().ts)
     }
     Column(Modifier.fillMaxWidth().clickable { expanded = true }.padding(bottom = 8.dp)) {
         Text(label, color = if (enabled && diag.listenerConnected) BrandColors.Emerald else BrandColors.Muted,
@@ -639,7 +640,7 @@ private fun TelegramLiveStatus(rows: List<SourcedOffer>) {
     }
     if (expanded) AlertDialog(
         onDismissRequest = { expanded = false },
-        title = { Text("Giá từ thông báo Telegram") },
+        title = { Text("Giá từ Telegram và Zalo") },
         text = {
             LazyColumn(Modifier.heightIn(max = 410.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 item {

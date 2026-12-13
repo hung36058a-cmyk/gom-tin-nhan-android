@@ -9,7 +9,8 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 
 data class HistoryQuote(val messageId: Long, val time: Long, val offer: ParsedShopOffer)
-data class HistoryShop(val key: String, val title: String, val quotes: List<HistoryQuote>)
+data class HistoryShop(val key: String, val title: String, val quotes: List<HistoryQuote>,
+    val pkg: String = ShopLinks.TELEGRAM, val destination: String = "")
 data class HistoryScan(val chats: Int, val messages: Int, val shops: List<HistoryShop>)
 
 /** Only route to an explicitly bound handle or a peer from a Telegram export.
@@ -41,12 +42,19 @@ object TelegramShopLink {
 object TelegramHistory {
     private val money = Regex("""[$₫]|\d\s*(?:k\b|tr|vnd|usd|đ|d\b|[.,]\d{3})""", RegexOption.IGNORE_CASE)
 
-    fun pasted(title: String, body: String, time: Long): HistoryShop? {
+    fun pasted(title: String, body: String, time: Long, link: String = ""): HistoryShop? {
         val name = title.trim()
         if (name.isEmpty() || body.isBlank()) return null
-        val offers = ShopPriceParser.parseOffers(body, name)
+        val target = link.trim().ifEmpty { name.takeIf { it.startsWith("@") }.orEmpty() }
+        val pkg = when {
+            target.startsWith("zalo.me/") || ShopLinks.host(target) == "zalo.me" -> ShopLinks.ZALO
+            target.startsWith("https://") && ShopLinks.host(target) !in setOf("t.me", "telegram.me") -> ShopLinks.WEB
+            else -> ShopLinks.TELEGRAM
+        }
+        val destination = if (target.isBlank()) "" else ShopLinks.normalize(target, pkg) ?: return null
+        val offers = ShopPriceParser.parseOffers(body, name, knownOnly = true)
         if (offers.isEmpty()) return null
-        return HistoryShop("paste:${name.lowercase()}", name, offers.map { HistoryQuote(time, time, it) })
+        return HistoryShop("paste:${name.lowercase()}:$destination", name, offers.map { HistoryQuote(time, time, it) }, pkg, destination)
     }
 
     fun scan(source: Reader, progress: (Int) -> Unit = {}): HistoryScan {

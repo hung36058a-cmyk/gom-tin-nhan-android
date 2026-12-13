@@ -61,8 +61,9 @@ object Extractor {
 
         val isGroupSummary = (n.flags and Notification.FLAG_GROUP_SUMMARY) != 0
         val isTele = ShopPriceParser.isTelegram(pkg)
+        val isShopSource = ShopPriceParser.isShopSource(pkg)
         // Bo qua thong bao gom nhom rong; rieng Telegram neu summary co EXTRA_TEXT_LINES thi van doc tung dong!
-        if (isGroupSummary && !isTele) {
+        if (isGroupSummary && !isShopSource) {
             return emptyList()
         }
 
@@ -119,10 +120,12 @@ object Extractor {
             val out = lines.mapNotNull { line ->
                 val text = line?.toString()?.trim().orEmpty()
                 if (text.isBlank()) return@mapNotNull null
-                val split = splitBody(isTele, normTitle, text)
+                val split = splitBody(isShopSource, normTitle, text)
                 // Neu la Telegram summary ("Shop A: Spotify 35k"), dung ten Shop lam title hoi thoai rieng!
-                val lineTitle = if (isGroupSummary && isTele && !split.sender.isNullOrBlank()) {
+                val lineTitle = if (isGroupSummary && isShopSource && !split.sender.isNullOrBlank() && split.sender != normTitle) {
                     ThreadNormalizer.normalizeTitle(split.sender, pkg)
+                } else if (isGroupSummary) {
+                    return@mapNotNull null
                 } else {
                     normTitle
                 }
@@ -146,7 +149,7 @@ object Extractor {
         val rawBody = ex.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.takeIf { it.isNotBlank() }
             ?: ex.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
         if (rawBody.isBlank()) return emptyList()
-        val split = splitBody(isTele, normTitle, rawBody)
+        val split = splitBody(isShopSource, normTitle, rawBody)
         val collapsed = collapsedRe.containsMatchIn(split.body)
         val isOut = knownSelfName.isNotBlank() &&
             split.sender != null && split.sender.equals(knownSelfName, ignoreCase = true)

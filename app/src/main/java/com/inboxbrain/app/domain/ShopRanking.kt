@@ -11,7 +11,7 @@ object ShopRanking {
         else -> "Chưa rõ tồn kho"
     }
 
-    fun seller(o: ShopOffer) = o.shop_username.ifBlank { o.shop_name }.lowercase().trim()
+    fun seller(o: ShopOffer) = o.pkg + "|" + o.shop_name.lowercase().trim()
 
     private val education = Regex("""\b(?:k[- ]?12|edu|education|student|sinh vien|hoc sinh)\b""", RegexOption.IGNORE_CASE)
 
@@ -32,13 +32,13 @@ object ShopRanking {
         val source = rows.filter { !it.source_message.startsWith("demo_") && it.offer.ts >= since }
             .map { classify(it) }
         val importedByTitle = source.filter { it.source_key.startsWith("export:") }
-            .groupBy { it.offer.shop_name.trim() }
+            .groupBy { it.offer.pkg to it.offer.shop_name.trim() }
             .mapValues { (_, items) -> items.map { it.offer.conv_id }.distinct() }
         return source.groupBy { "${it.offer.product_key}|${it.offer.unit_label}" }.mapValues { (_, items) ->
             items.sortedWith(compareByDescending<SourcedOffer> { it.offer.ts }.thenByDescending { it.offer.id })
                 .distinctBy { row ->
                     val o = row.offer
-                    val importedId = importedByTitle[o.shop_name.trim()]?.singleOrNull()
+                    val importedId = importedByTitle[o.pkg to o.shop_name.trim()]?.singleOrNull()
                     val id = if (!row.source_key.startsWith("export:")) importedId ?: o.conv_id else o.conv_id
                     id to o.plan_duration
                 }
