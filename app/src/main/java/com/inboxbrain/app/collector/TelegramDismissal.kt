@@ -7,7 +7,7 @@ object TelegramDismissal {
     // Use exact normalized names, preserving accents and case. Never infer consent from a price.
     fun key(pkg: String, title: String?): String? {
         val name = ThreadNormalizer.normalizeTitle(title, pkg)
-        if (!ShopPriceParser.isTelegram(pkg) || name == pkg || name.equals("Telegram", true)) return null
+        if (!ShopPriceParser.isShopSource(pkg) || name.equals("Zalo", true) || name == pkg || name.equals("Telegram", true)) return null
         return Folding.sha256("$pkg|$name")
     }
 

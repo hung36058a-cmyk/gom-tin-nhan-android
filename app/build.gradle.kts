@@ -69,6 +69,7 @@ dependencies {
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.mediapipe.tasks.genai)
 
+    implementation("io.github.tdlib-android:core:0.1.3")
     implementation("org.jsoup:jsoup:1.18.3")
     implementation("com.google.code.gson:gson:2.11.0")
     testImplementation("junit:junit:4.13.2")

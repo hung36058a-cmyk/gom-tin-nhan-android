@@ -10,6 +10,16 @@ class TelegramDismissalTest {
     private val bot = Extracted(pkg, "Bot A", null, "Spotify 35k", 1L, false, false)
     private val hidden = setOf(requireNotNull(TelegramDismissal.key(pkg, bot.title)))
 
+    @Test fun zaloSelectionIsScoped() {
+        val z = bot.copy(pkg = "com.zing.zalo", title = "Cộng đồng: Shop A")
+        val keys = setOf(requireNotNull(TelegramDismissal.key(z.pkg, z.title)))
+        assertTrue(TelegramDismissal.shouldHide(z.pkg, listOf(z), keys))
+        assertNull(TelegramDismissal.key(z.pkg, "Zalo"))
+        assertFalse(TelegramDismissal.shouldHide(z.pkg, listOf(z.copy(title = "Shop A")), keys))
+        assertFalse(TelegramDismissal.shouldHide(z.pkg, listOf(z, z.copy(title = "Bạn")), keys))
+        assertFalse(TelegramDismissal.shouldHide(pkg, listOf(z.copy(pkg = pkg)), keys))
+    }
+
     @Test fun onlyExplicitSelections() {
         assertFalse(TelegramDismissal.shouldHide(pkg, listOf(bot), emptySet()))
         assertTrue(TelegramDismissal.shouldHide(pkg, listOf(bot, bot.copy(title = "Bot A (2 messages)")), hidden))

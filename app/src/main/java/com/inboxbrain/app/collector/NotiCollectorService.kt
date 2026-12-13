@@ -82,7 +82,7 @@ class NotiCollectorService : NotificationListenerService() {
         if (sbn.isOngoing) return
 
         val isGroupSummary = (sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0
-        val isTele = ShopPriceParser.isTelegram(pkg)
+        val shopSource = ShopPriceParser.isShopSource(pkg)
         if (isGroupSummary && !ShopPriceParser.isShopSource(pkg)) return
 
         val postTime = sbn.postTime
@@ -129,7 +129,7 @@ class NotiCollectorService : NotificationListenerService() {
                     val h = Folding.sha256("${e.pkg}|${Folding.fold(normTitle)}|${e.body}")
                     Graph.repo.ingest(e, sbn.key, 0L, h)
                 }
-                if (isTele && !isGroupSummary && sbn.isClearable &&
+                if (shopSource && !isGroupSummary && sbn.isClearable &&
                     TelegramDismissal.shouldHide(pkg, items, Prefs.hiddenTelegramChats(this@NotiCollectorService))
                 ) {
                     try {
@@ -141,7 +141,7 @@ class NotiCollectorService : NotificationListenerService() {
                             Extractor.extract(packageName, current, knownSelf) == items
                         ) cancelNotification(sbn.key)
                     } catch (e: Exception) {
-                        NotiDiag.logError("Đã lưu nhưng không ẩn được thông báo Telegram: ${e.message}")
+                        NotiDiag.logError("Đã lưu nhưng không ẩn được thông báo $appLabel: ${e.message}")
                     }
                 }
                 val titlePreview = items.first().title.orEmpty().take(28)
