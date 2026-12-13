@@ -145,6 +145,28 @@ fun SettingsScreen(granted: Boolean, onCheck: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(10.dp),
         contentPadding = PaddingValues(bottom = 16.dp),
     ) {
+        item {
+            val version = remember(ctx.packageName) {
+                @Suppress("DEPRECATION")
+                val info = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
+                "Phiên bản ${info.versionName} · Build ${info.longVersionCode}"
+            }
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(version, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                TextButton(onClick = {
+                    val link = Uri.parse("https://github.com/hung36058a-cmyk/gom-tin-nhan-android/releases/latest")
+                    try {
+                        ctx.startActivity(Intent(Intent.ACTION_VIEW, link))
+                    } catch (_: android.content.ActivityNotFoundException) {
+                        android.widget.Toast.makeText(ctx, "Không tìm thấy trình duyệt", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }) { Text("Xem bản mới") }
+            }
+        }
         // Gop lam 1 the duy nhat rong het man hinh: Trang thai bat thong bao + meo One UI Android 13
         item {
             Card(
