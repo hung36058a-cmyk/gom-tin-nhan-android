@@ -21,13 +21,6 @@ object Prefs {
         sp(ctx).edit().putString("self_$pkg", name).apply()
     }
 
-    // 0 = minh/ban (mac dinh), 1 = anh/chi, 2 = tieng anh
-    fun replyStyle(ctx: Context): Int = sp(ctx).getInt("reply_style", 0)
-    fun setReplyStyle(ctx: Context, v: Int) { sp(ctx).edit().putInt("reply_style", v).apply() }
-
-    fun zhBeta(ctx: Context): Boolean = sp(ctx).getBoolean("zh_beta", false)
-    fun setZhBeta(ctx: Context, v: Boolean) { sp(ctx).edit().putBoolean("zh_beta", v).apply() }
-
     fun dndStart(ctx: Context): String = sp(ctx).getString("dnd_start", "22:00").orEmpty()
     fun dndEnd(ctx: Context): String = sp(ctx).getString("dnd_end", "07:00").orEmpty()
     fun digestTime(ctx: Context): String = sp(ctx).getString("digest_time", "07:30").orEmpty()

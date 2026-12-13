@@ -58,21 +58,19 @@ interface InboxDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertMessage(m: Message): Long
 
-    // Hop thu ca nhan: bo correlated subquery messages (dung thang last_preview + 1 GROUP BY tasks nhanh hon 10x)
     @Query(
-        "SELECT c.*, c.last_preview AS preview, COALESCE(t.cnt, 0) AS open_tasks " +
+        "SELECT c.*, c.last_preview AS preview, 0 AS open_tasks " +
             "FROM conversations c " +
-            "LEFT JOIN (SELECT conv_id, COUNT(*) AS cnt FROM tasks WHERE status = 0 GROUP BY conv_id) t " +
-            "ON t.conv_id = c.id " +
             "WHERE c.is_shop = 0 AND c.app_pkg NOT IN (:media) AND c.thread_key NOT LIKE 'export:%' ORDER BY c.last_ts DESC LIMIT 200"
     )
     fun observeConversations(media: Set<String>): Flow<List<ConvRow>>
 
-    @Query("SELECT COUNT(*) FROM tasks WHERE status = 0 AND pkg NOT IN (:media)")
-    fun observeOpenTaskCount(media: Set<String>): Flow<Int>
-
-    @Query("SELECT COUNT(*) FROM drafts WHERE status = 0")
-    fun observePendingDraftCount(): Flow<Int>
+    @Query("""SELECT m.id, m.conv_id AS conv, c.title, m.pkg, m.sender, m.body, m.ts, m.is_outgoing AS outgoing
+        FROM messages m JOIN conversations c ON c.id = m.conv_id
+        WHERE m.ts >= :since AND (:shops OR c.is_shop = 0) AND m.pkg NOT IN (:media)
+        AND m.nkey NOT GLOB 'demo_*' AND m.pkg != 'com.wangzan101.mika'
+        ORDER BY m.ts, m.id""")
+    suspend fun brief(since: Long, shops: Boolean, media: Set<String>): List<com.inboxbrain.app.domain.BriefLine>
 
     @Query("SELECT COUNT(DISTINCT product_key) FROM shop_offers o JOIN conversations c ON c.id = o.conv_id JOIN messages m ON m.id = o.msg_id WHERE c.is_shop = 1 AND m.nkey NOT GLOB 'demo_*'")
     fun observeShopCategoryCount(): Flow<Int>
@@ -121,37 +119,6 @@ interface InboxDao {
     @Query("UPDATE self_names SET count = count + 1 WHERE id = :id")
     suspend fun bumpSelf(id: Long)
 
-    // --- Tasks (P2) ---
-    @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun insertTask(t: TaskItem): Long
-
-    @Query("SELECT * FROM tasks WHERE status = 0 AND pkg NOT IN (:media) ORDER BY ts DESC LIMIT 300")
-    fun observeOpenTasks(media: Set<String>): Flow<List<TaskItem>>
-
-    @Query("SELECT * FROM tasks WHERE status != 2 AND pkg NOT IN (:media) ORDER BY status ASC, ts DESC LIMIT 300")
-    fun observeVisibleTasks(media: Set<String>): Flow<List<TaskItem>>
-
-    @Query("SELECT * FROM tasks WHERE conv_id = :convId AND status = 0 ORDER BY ts DESC")
-    fun observeConvOpenTasks(convId: Long): Flow<List<TaskItem>>
-
-    @Query("SELECT * FROM tasks WHERE status = 0 AND pkg NOT IN (:media) ORDER BY ts DESC LIMIT 100")
-    suspend fun openTasksSnapshot(media: Set<String>): List<TaskItem>
-
-    @Query("SELECT * FROM tasks WHERE conv_id = :convId AND type = 'REPLY' AND status = 0 LIMIT 1")
-    suspend fun findOpenReplyTask(convId: Long): TaskItem?
-
-    @Query(
-        "UPDATE tasks SET msg_id = :msgId, sender = :sender, highlight = :highlight, " +
-            "snippet = :snippet, ts = :ts WHERE id = :id"
-    )
-    suspend fun updateTask(id: Long, msgId: Long, sender: String?, highlight: String, snippet: String, ts: Long)
-
-    @Query("UPDATE tasks SET status = :status WHERE id = :id")
-    suspend fun setTaskStatus(id: Long, status: Int)
-
-    @Query("UPDATE tasks SET status = 1 WHERE conv_id = :convId AND type = 'REPLY' AND status = 0")
-    suspend fun resolveReplyTasksInConv(convId: Long)
-
     @Query("DELETE FROM tasks WHERE conv_id = :convId")
     suspend fun deleteTasksInConv(convId: Long)
 
@@ -190,22 +157,6 @@ interface InboxDao {
 
     @Query("DELETE FROM shop_offers WHERE conv_id = :convId")
     suspend fun deleteOffersInConv(convId: Long)
-
-    // --- Drafts (P3 Approval Queue) ---
-    @Insert
-    suspend fun insertDraft(d: DraftReply): Long
-
-    @Query("SELECT * FROM drafts WHERE status = 0 ORDER BY ts DESC LIMIT 100")
-    fun observePendingDrafts(): Flow<List<DraftReply>>
-
-    @Query("SELECT * FROM drafts WHERE status != 2 ORDER BY status ASC, ts DESC LIMIT 150")
-    fun observeVisibleDrafts(): Flow<List<DraftReply>>
-
-    @Query("UPDATE drafts SET draft_text = :text WHERE id = :id")
-    suspend fun updateDraftText(id: Long, text: String)
-
-    @Query("UPDATE drafts SET status = :status WHERE id = :id")
-    suspend fun setDraftStatus(id: Long, status: Int)
 
     // --- Cleanup ---
     @Query("DELETE FROM tasks WHERE pkg IN (:pkgs)")

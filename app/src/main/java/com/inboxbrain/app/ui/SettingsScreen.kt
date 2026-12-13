@@ -61,8 +61,6 @@ fun SettingsScreen(granted: Boolean, onCheck: () -> Unit) {
         }
     }
 
-    var replyStyle by remember { mutableIntStateOf(Prefs.replyStyle(ctx)) }
-    var zhBeta by remember { mutableStateOf(Prefs.zhBeta(ctx)) }
     var digestOn by remember { mutableStateOf(Prefs.digestEnabled(ctx)) }
     var allowAll by remember { mutableStateOf(Prefs.allowAllApps(ctx)) }
     val diag by NotiDiag.state.collectAsState()
@@ -98,7 +96,7 @@ fun SettingsScreen(granted: Boolean, onCheck: () -> Unit) {
                 importingModel = false
                 if (res.isSuccess) {
                     modelSizeMb = ModelStore.activeModelSizeMb(ctx)
-                    modelStatus = "Đã nạp Gemma-3-1B (${modelSizeMb} MB)! Giờ bấm \"✨ Soạn nháp\" hoặc \"✨ Tóm tắt\" trong hội thoại là chạy AI thật trên máy."
+                        modelStatus = "Đã nạp Gemma-3-1B. Mở hội thoại và chọn Tóm tắt."
                 } else {
                     modelStatus = "Không nạp được file: ${res.exceptionOrNull()?.message}"
                 }
@@ -256,7 +254,7 @@ fun SettingsScreen(granted: Boolean, onCheck: () -> Unit) {
                     val stateText = if (modelSizeMb > 0L) {
                         "✓ Đã sẵn sàng (${modelSizeMb} MB) · Chạy 100% offline trên máy, không gửi dữ liệu lên mạng."
                     } else {
-                        "Chưa nạp file model (~530MB). Hiện app vẫn dùng chế độ Nháp nhanh để bạn thử tab Nháp ngay. Muốn bật AI Gemma-3-1B thật: tải file gemma3-1b-it-int4.task rồi bấm \"Chọn file .task\" bên dưới."
+                        "Chưa nạp Gemma. Có thể xem bản tóm tắt nhanh hoặc mở Mika ngay trong Inbox.",
                     }
                     Text(stateText, style = MaterialTheme.typography.bodySmall)
 
@@ -319,7 +317,7 @@ fun SettingsScreen(granted: Boolean, onCheck: () -> Unit) {
                             onClick = {
                                 scope.launch {
                                     Graph.repo.seedDemoData()
-                                    demoStatus = "Đã tạo 6 tin mẫu! Qua tab Hộp thư, Việc và Giá xem thử nhé."
+                            demoStatus = "Đã tạo tin mẫu trong Inbox và Shop."
                                 }
                             },
                         ) { Text("Tạo dữ liệu mẫu") }
@@ -353,7 +351,7 @@ fun SettingsScreen(granted: Boolean, onCheck: () -> Unit) {
                         Column(Modifier.weight(1f)) {
                             Text("Thông báo tóm tắt sáng (${Prefs.digestTime(ctx)})", style = MaterialTheme.typography.titleSmall)
                             Text(
-                                "Mỗi sáng 7:30 bắn 1 thông báo gọn: tin chưa đọc, việc mới bóc và tin chờ trả lời.",
+                            "Thông báo buổi sáng tổng hợp số tin chưa đọc theo ứng dụng.",
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }
@@ -520,37 +518,6 @@ fun SettingsScreen(granted: Boolean, onCheck: () -> Unit) {
             }
         }
 
-        // 4) Giong tra loi & Tieng Trung & Khung gio
-        item { Text("Giọng trả lời cho AI soạn nháp", style = MaterialTheme.typography.titleMedium) }
-        item {
-            listOf("Mình / bạn (thân mật)", "Anh / chị (xã giao)", "Tiếng Anh").forEachIndexed { i, label ->
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(selected = replyStyle == i, onClick = {
-                        replyStyle = i
-                        Prefs.setReplyStyle(ctx, i)
-                    })
-                    Text(label)
-                }
-            }
-        }
-        item {
-            Card {
-                Row(
-                    Modifier.padding(12.dp).fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Tiếng Trung (beta)", style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            "Bật để AI Gemma-3-1B hỗ trợ trả lời tin nhắn tiếng Trung.",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                    Switch(checked = zhBeta, onCheckedChange = { zhBeta = it; Prefs.setZhBeta(ctx, it) })
-                }
-            }
-        }
         item {
             Card {
                 Column(Modifier.padding(12.dp)) {

@@ -1,9 +1,6 @@
 package com.inboxbrain.app
 
-import com.inboxbrain.app.data.db.Message
-import com.inboxbrain.app.domain.ShopPriceParser
-import com.inboxbrain.app.llm.PromptBuilder
-import com.inboxbrain.app.llm.TemplateDraftEngine
+import com.inboxbrain.app.domain.*
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -80,56 +77,32 @@ class P3AndShopTest {
         assertEquals(17_500L, claude.unitPriceVnd)
     }
 
-    @Test
-    fun promptBuilderRespectsReplyStyleAndZhBeta() {
-        val sample = listOf(
-            Message(
-                id = 1,
-                conv_id = 1,
-                sender = "Lan",
-                body = "Chiều mai 15h họp nhé?",
-                body_search = "chieu mai 15h hop nhe",
-                ts = 1000L,
-                pkg = "com.zing.zalo",
-                nkey = "k",
-                hash = "h",
-                un = 0L,
-            )
-        )
-        val p0 = PromptBuilder.buildReplyPrompt("Lan", sample, replyStyle = 0, zhBeta = false)
-        assertTrue(p0.contains("mình"))
-        assertFalse(p0.contains("tiếng Trung"))
+    private fun line(id: Long, body: String, conv: Long = 1L, outgoing: Boolean = false) =
+        BriefLine(id, conv, "Nhóm", "app", "Lan", body, id, outgoing)
 
-        val p1 = PromptBuilder.buildReplyPrompt("Lan", sample, replyStyle = 1, zhBeta = true)
-        assertTrue(p1.contains("anh/chị"))
-        assertTrue(p1.contains("tiếng Trung"))
-
-        val p2 = PromptBuilder.buildReplyPrompt("Lan", sample, replyStyle = 2, zhBeta = false)
-        assertTrue(p2.contains("English"))
+    @Test fun notesArePersonalAndKeepPinnedMessages() {
+        val lines = listOf(line(1, "@An ơi"), line(2, "@Anh"), line(3, "Lan đã ghim một tin nhắn"),
+            line(4, "@an", outgoing = true), line(5, "小王提及了你", 2), line(6, "@abc @team"),
+            line(7, "đã bỏ ghim tin nhắn"), line(8, "hi @test.name", 3))
+        val brief = BriefBuilder.build(lines, "@An, test.name") { "team" }
+        assertEquals(listOf(8L, 6L, 5L, 3L, 1L), brief.notes.map { it.line.id })
+        assertEquals(3, brief.topics.size)
+        assertEquals(8, brief.count)
     }
 
-    @Test
-    fun templateDraftEngineAdaptsToMoneyAndDeadlineAndTone() {
-        val moneyMsg = listOf(
-            Message(
-                id = 1,
-                conv_id = 1,
-                sender = "Lan",
-                body = "Chuyển khoản giúp mình 500k vào STK Techcombank nhé",
-                body_search = "chuyen khoan",
-                ts = 1000L,
-                pkg = "com.zing.zalo",
-                nkey = "k",
-                hash = "h",
-                un = 0L,
-            )
-        )
-        val d0 = TemplateDraftEngine.draftReply(moneyMsg, replyStyle = 0)
-        assertTrue(d0.ok)
-        assertTrue(d0.text.contains("mình"))
-        assertTrue(d0.text.contains("chuyển khoản"))
+    @Test fun aliasesDoNotLeakAcrossPlatforms() {
+        val rows = listOf(line(1, "@an"), line(2, "@an").copy(pkg = "other"),
+            line(3, "@binh").copy(pkg = "other"))
+        val brief = BriefBuilder.build(rows, "") { if (it == "app") "An" else "@Binh" }
+        assertEquals(listOf(3L, 1L), brief.notes.map { it.line.id })
+    }
 
-        val d2 = TemplateDraftEngine.draftReply(moneyMsg, replyStyle = 2)
-        assertTrue(d2.text.contains("payment"))
+    @Test fun mikaIncludesHistoryBeyondThreadLimitAndMasksCodes() {
+        val lines = (1L..550L).map { line(it, "number-$it!") } + line(551, "OTP 999999")
+        val parts = BriefBuilder.parts(lines, emptyList(), 512)
+        assertTrue(parts.all { it.length <= 512 })
+        val body = parts.joinToString("")
+        assertTrue((1L..550L).all { body.contains("number-$it!") })
+        assertFalse(body.contains("999999"))
     }
 }

@@ -9,23 +9,18 @@ import com.inboxbrain.app.core.Folding
 import com.inboxbrain.app.core.Graph
 import com.inboxbrain.app.core.Prefs
 import com.inboxbrain.app.data.db.Conversation
-import com.inboxbrain.app.data.db.DraftReply
 import com.inboxbrain.app.data.db.InboxDb
 import com.inboxbrain.app.data.db.Message
 import com.inboxbrain.app.data.db.SeenApp
 import com.inboxbrain.app.data.db.SelfName
 import com.inboxbrain.app.data.db.ShopOffer
-import com.inboxbrain.app.data.db.TaskItem
 import com.inboxbrain.app.domain.DigestBuilder
 import com.inboxbrain.app.domain.DigestSummary
-import com.inboxbrain.app.domain.ExtractedRule
 import com.inboxbrain.app.domain.ParsedShopOffer
-import com.inboxbrain.app.domain.RuleExtractor
 import com.inboxbrain.app.domain.ShopPriceParser
 import com.inboxbrain.app.domain.HistoryShop
 import com.inboxbrain.app.domain.TelegramShopLink
 import com.inboxbrain.app.domain.ShopLinks
-import com.inboxbrain.app.domain.TaskType
 
 class Repo(private val db: InboxDb) {
     private val dao get() = db.inboxDao()
@@ -68,9 +63,6 @@ class Repo(private val db: InboxDb) {
                 dao.updateConvShop(convId, true, shopUsername)
             }
 
-            val rules = if (isShopConv) emptyList() else RuleExtractor.extract(e.body, e.isOutgoing, e.collapsed)
-            val needsReply = rules.any { it.type == TaskType.REPLY }
-
             val inserted = dao.insertMessage(
                 Message(
                     conv_id = convId,
@@ -79,7 +71,6 @@ class Repo(private val db: InboxDb) {
                     body_search = Folding.fold(e.body),
                     ts = e.ts,
                     is_outgoing = e.isOutgoing,
-                    needs_reply = needsReply,
                     collapsed = e.collapsed,
                     pkg = e.pkg,
                     nkey = nkey,
@@ -96,13 +87,8 @@ class Repo(private val db: InboxDb) {
                     for (o in offers) {
                         dao.insertShopOffer(toEntity(convId, inserted, e.pkg, normTitle, shopUsername, e.ts, o))
                     }
-                } else {
-                    if (e.isOutgoing) {
-                        dao.resolveReplyTasksInConv(convId)
-                    } else {
-                        dao.bumpUnread(convId)
-                    }
-                    saveRulesLocked(convId, inserted, e.pkg, normTitle, e.sender, e.body, e.ts, rules)
+                } else if (!e.isOutgoing) {
+                    dao.bumpUnread(convId)
                 }
             }
 
@@ -178,61 +164,6 @@ class Repo(private val db: InboxDb) {
         ts = ts,
     )
 
-    private suspend fun saveRulesLocked(
-        convId: Long,
-        msgId: Long,
-        pkg: String,
-        convTitle: String,
-        sender: String?,
-        body: String,
-        ts: Long,
-        rules: List<ExtractedRule>,
-    ): Int {
-        var added = 0
-        val snippet = body.trim().take(240)
-        for (r in rules) {
-            if (r.type == TaskType.REPLY) {
-                val existing = dao.findOpenReplyTask(convId)
-                if (existing != null) {
-                    if (ts >= existing.ts) {
-                        dao.updateTask(existing.id, msgId, sender, r.highlight, snippet, ts)
-                    }
-                } else {
-                    val res = dao.insertTask(
-                        TaskItem(
-                            conv_id = convId,
-                            msg_id = msgId,
-                            pkg = pkg,
-                            conv_title = convTitle,
-                            sender = sender,
-                            type = r.type,
-                            highlight = r.highlight,
-                            snippet = snippet,
-                            ts = ts,
-                        )
-                    )
-                    if (res != -1L) added++
-                }
-            } else {
-                val res = dao.insertTask(
-                    TaskItem(
-                        conv_id = convId,
-                        msg_id = msgId,
-                        pkg = pkg,
-                        conv_title = convTitle,
-                        sender = sender,
-                        type = r.type,
-                        highlight = r.highlight,
-                        snippet = snippet,
-                        ts = ts,
-                    )
-                )
-                if (res != -1L) added++
-            }
-        }
-        return added
-    }
-
     suspend fun setConversationShop(convId: Long, isShop: Boolean, username: String = "") {
         db.withTransaction {
             val conv = dao.getConversation(convId) ?: return@withTransaction
@@ -281,23 +212,6 @@ class Repo(private val db: InboxDb) {
                         if (res != -1L) added++
                     }
                     continue
-                }
-                if (m.is_outgoing) {
-                    dao.resolveReplyTasksInConv(m.conv_id)
-                    continue
-                }
-                val rules = RuleExtractor.extract(m.body, m.is_outgoing, m.collapsed)
-                if (rules.isNotEmpty()) {
-                    added += saveRulesLocked(
-                        convId = m.conv_id,
-                        msgId = m.id,
-                        pkg = m.pkg,
-                        convTitle = conv.title,
-                        sender = m.sender,
-                        body = m.body,
-                        ts = m.ts,
-                        rules = rules,
-                    )
                 }
             }
         }
@@ -404,17 +318,12 @@ class Repo(private val db: InboxDb) {
 
     suspend fun buildDigest(): DigestSummary {
         val unread = dao.unreadConversationsSnapshot(MessageFilter.musicPackages)
-        val tasks = dao.openTasksSnapshot(MessageFilter.musicPackages)
-        return DigestBuilder.build(unread, tasks) { pkg -> Graph.appName(pkg) }
+        return DigestBuilder.build(unread, emptyList()) { pkg -> Graph.appName(pkg) }
     }
 
-    suspend fun saveDraft(draft: DraftReply): Long = dao.insertDraft(draft)
-    suspend fun updateDraftText(id: Long, text: String) = dao.updateDraftText(id, text)
-    suspend fun setDraftStatus(id: Long, status: Int) = dao.setDraftStatus(id, status)
-    fun observePendingDrafts() = dao.observePendingDrafts()
-    fun observeVisibleDrafts() = dao.observeVisibleDrafts()
-    fun observeOpenTaskCount() = dao.observeOpenTaskCount(MessageFilter.musicPackages)
-    fun observePendingDraftCount() = dao.observePendingDraftCount()
+    suspend fun brief(since: Long, shops: Boolean) =
+        dao.brief(since, shops, MessageFilter.musicPackages)
+
     fun observeShopCategoryCount() = dao.observeShopCategoryCount()
 
     fun observeShopOffers() = dao.observeShopOffers()
@@ -424,15 +333,10 @@ class Repo(private val db: InboxDb) {
     suspend fun recentMessagesInConv(convId: Long, limit: Int = 8) = dao.recentMessagesInConv(convId, limit)
     suspend fun markConvRead(id: Long) = dao.markConvRead(id)
     suspend fun markAllRead() = dao.markAllRead()
-    suspend fun setTaskStatus(id: Long, status: Int) = dao.setTaskStatus(id, status)
-    suspend fun resolveReplyTasksInConv(convId: Long) = dao.resolveReplyTasksInConv(convId)
 
     suspend fun selfCandidates() = dao.selfCandidates()
     fun observeConversations() = dao.observeConversations(MessageFilter.musicPackages)
     fun observeMessages(convId: Long) = dao.observeMessages(convId)
-    fun observeOpenTasks() = dao.observeOpenTasks(MessageFilter.musicPackages)
-    fun observeVisibleTasks() = dao.observeVisibleTasks(MessageFilter.musicPackages)
-    fun observeConvOpenTasks(convId: Long) = dao.observeConvOpenTasks(convId)
     fun observeSeenApps() = dao.observeSeenApps()
 
     suspend fun search(raw: String): List<Message> {

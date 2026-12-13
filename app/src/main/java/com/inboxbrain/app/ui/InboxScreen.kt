@@ -33,10 +33,6 @@ import com.inboxbrain.app.core.Graph
 import com.inboxbrain.app.core.NotiDiag
 import com.inboxbrain.app.data.db.ConvRow
 import com.inboxbrain.app.data.db.Message
-import com.inboxbrain.app.data.db.TaskItem
-import com.inboxbrain.app.domain.DigestBuilder
-import com.inboxbrain.app.domain.DigestSummary
-import com.inboxbrain.app.domain.TaskType
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -80,10 +76,10 @@ fun DbGate(content: @Composable () -> Unit) {
 fun InboxScreen(
     granted: Boolean,
     onOpenConv: (Long) -> Unit,
-    onOpenTasks: () -> Unit,
+    onSettings: () -> Unit,
 ) {
     DbGate {
-        InboxReady(granted = granted, onOpenConv = onOpenConv, onOpenTasks = onOpenTasks)
+        InboxReady(granted, onOpenConv, onSettings)
     }
 }
 
@@ -92,7 +88,7 @@ fun InboxScreen(
 private fun InboxReady(
     granted: Boolean,
     onOpenConv: (Long) -> Unit,
-    onOpenTasks: () -> Unit,
+    onSettings: () -> Unit,
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -103,7 +99,6 @@ private fun InboxReady(
     var readAllFeedback by remember { mutableStateOf<String?>(null) }
 
     val convs by remember { Graph.repo.observeConversations() }.collectAsState(initial = emptyList<ConvRow>())
-    val openTasks by remember { Graph.repo.observeOpenTasks() }.collectAsState(initial = emptyList<TaskItem>())
     var results by remember { mutableStateOf<List<Message>>(emptyList()) }
 
     LaunchedEffect(q) {
@@ -115,10 +110,11 @@ private fun InboxReady(
         }
     }
 
-    val digest = remember(convs, openTasks) {
-        val unread = convs.map { it.c }.filter { it.unread_count > 0 }
-        DigestBuilder.build(unread, openTasks) { pkg -> Graph.appName(pkg) }
+    if (digestExpanded) {
+        BriefScreen(onBack = { digestExpanded = false }, onOpenConv = onOpenConv)
+        return
     }
+    val unreadCount = convs.sumOf { it.c.unread_count }
 
     val appPkgs = remember(convs) { convs.map { it.c.app_pkg }.distinct() }
     val visibleConvs = remember(convs, selectedPkg) {
@@ -147,17 +143,18 @@ private fun InboxReady(
         ) {
             Column(Modifier.weight(1f)) {
                 Text(
-                    "Hộp thư",
+                    "Inbox",
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
-                    if (digest.totalUnreadMessages > 0) "${digest.totalUnreadMessages} tin chưa đọc"
+                    if (unreadCount > 0) "${unreadCount} tin chưa đọc"
                     else "Tất cả đã đọc",
                     style = MaterialTheme.typography.labelMedium,
-                    color = if (digest.totalUnreadMessages > 0) BrandColors.Primary else BrandColors.Muted,
+                    color = if (unreadCount > 0) BrandColors.Primary else BrandColors.Muted,
                 )
             }
+            TextButton(onClick = onSettings) { Text("⚙ Cài đặt") }
             FilledTonalButton(
                 onClick = doMarkAllRead,
                 shape = RoundedCornerShape(20.dp),
@@ -213,18 +210,10 @@ private fun InboxReady(
             }
         }
 
-        DigestCard(
-            digest = digest,
-            expanded = digestExpanded,
-            feedback = readAllFeedback,
-            onToggle = {
-                digestExpanded = !digestExpanded
-                readAllFeedback = null
-            },
-            onOpenTasks = onOpenTasks,
-            onOpenConv = onOpenConv,
-            onMarkAllRead = doMarkAllRead,
-        )
+        FilledTonalButton(onClick = { digestExpanded = true }, modifier = Modifier.fillMaxWidth()) {
+            Text("Tóm tắt Inbox  ·  @Nhắc tôi  ·  📌 Ghim")
+        }
+        readAllFeedback?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
 
         Spacer(Modifier.height(10.dp))
 
@@ -343,116 +332,6 @@ private fun InboxReady(
 }
 
 @Composable
-private fun DigestCard(
-    digest: DigestSummary,
-    expanded: Boolean,
-    feedback: String?,
-    onToggle: () -> Unit,
-    onOpenTasks: () -> Unit,
-    onOpenConv: (Long) -> Unit,
-    onMarkAllRead: () -> Unit,
-) {
-    Surface(
-        modifier = Modifier.fillMaxWidth().clickable { onToggle() },
-        shape = RoundedCornerShape(16.dp),
-        color = Color.White,
-        border = BorderStroke(1.dp, BrandColors.Border),
-    ) {
-        Column(Modifier.padding(14.dp)) {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    "📋 Tóm tắt hôm nay",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                )
-                Text(
-                    if (expanded) "Thu gọn ▲" else "Chi tiết ▼",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = BrandColors.Primary,
-                    fontWeight = FontWeight.Medium,
-                )
-            }
-            Spacer(Modifier.height(4.dp))
-            Text(digest.headline, style = MaterialTheme.typography.bodySmall, color = BrandColors.Muted)
-            if (!feedback.isNullOrBlank()) {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    feedback,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = BrandColors.Emerald,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
-
-            if (expanded) {
-                Spacer(Modifier.height(8.dp))
-                HorizontalDivider(color = BrandColors.Border)
-                Spacer(Modifier.height(8.dp))
-
-                if (digest.actionTasks.isNotEmpty()) {
-                    Text(
-                        "Việc nổi bật (${digest.actionTasks.size}):",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    digest.actionTasks.take(3).forEach { t ->
-                        Text(
-                            "${TaskType.badge(t.type)} [${Graph.appName(t.pkg)}] ${t.conv_title}: ${t.highlight}",
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onOpenConv(t.conv_id) }
-                                .padding(vertical = 3.dp),
-                        )
-                    }
-                    Spacer(Modifier.height(6.dp))
-                }
-
-                if (digest.replyTasks.isNotEmpty()) {
-                    Text(
-                        "Tin hỏi chờ trả lời (${digest.replyTasks.size}):",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    digest.replyTasks.take(3).forEach { t ->
-                        Text(
-                            "💬 [${Graph.appName(t.pkg)}] ${t.conv_title}: ${t.highlight}",
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onOpenConv(t.conv_id) }
-                                .padding(vertical = 3.dp),
-                        )
-                    }
-                    Spacer(Modifier.height(6.dp))
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (digest.actionTasks.isNotEmpty() || digest.replyTasks.isNotEmpty()) {
-                        FilledTonalButton(onClick = onOpenTasks) {
-                            Text("Mở Việc cần làm")
-                        }
-                    }
-                    if (digest.totalUnreadMessages > 0) {
-                        TextButton(onClick = onMarkAllRead) {
-                            Text("✓ Đọc hết")
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun ConversationCard(row: ConvRow, onClick: () -> Unit) {
     val isUnread = row.c.unread_count > 0
     val appLabel = Graph.appName(row.c.app_pkg)
@@ -517,21 +396,6 @@ private fun ConversationCard(row: ConvRow, onClick: () -> Unit) {
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    if (row.open_tasks > 0) {
-                        Spacer(Modifier.width(6.dp))
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = BrandColors.AmberSoft,
-                        ) {
-                            Text(
-                                "${row.open_tasks} việc",
-                                fontSize = 11.sp,
-                                color = BrandColors.Amber,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                            )
-                        }
-                    }
                     if (isUnread) {
                         Spacer(Modifier.width(6.dp))
                         Box(

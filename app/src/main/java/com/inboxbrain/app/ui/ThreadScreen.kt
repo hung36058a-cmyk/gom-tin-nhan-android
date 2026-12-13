@@ -16,14 +16,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.inboxbrain.app.collector.NotificationActionCache
 import com.inboxbrain.app.core.Graph
-import com.inboxbrain.app.core.Prefs
 import com.inboxbrain.app.data.db.Conversation
-import com.inboxbrain.app.data.db.DraftReply
 import com.inboxbrain.app.data.db.Message
-import com.inboxbrain.app.data.db.TaskItem
 import com.inboxbrain.app.domain.ShopPriceParser
-import com.inboxbrain.app.domain.TaskType
-import com.inboxbrain.app.llm.PromptBuilder
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -31,7 +26,6 @@ import kotlinx.coroutines.launch
 fun ThreadScreen(
     convId: Long,
     onBack: () -> Unit,
-    onOpenDrafts: () -> Unit,
 ) {
     BackHandler(onBack = onBack)
 
@@ -39,13 +33,11 @@ fun ThreadScreen(
     val scope = rememberCoroutineScope()
     var conv by remember(convId) { mutableStateOf<Conversation?>(null) }
     val messages by Graph.repo.observeMessages(convId).collectAsState(initial = emptyList<Message>())
-    val openTasks by Graph.repo.observeConvOpenTasks(convId).collectAsState(initial = emptyList<TaskItem>())
     val listState = rememberLazyListState()
 
     var busyAi by remember { mutableStateOf(false) }
     var aiSummary by remember { mutableStateOf<String?>(null) }
     var aiStatusNote by remember { mutableStateOf<String?>(null) }
-    var createdDraft by remember { mutableStateOf(false) }
 
     LaunchedEffect(convId) {
         conv = Graph.repo.getConversation(convId)
@@ -112,41 +104,6 @@ fun ThreadScreen(
                 Modifier.fillMaxWidth().padding(bottom = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                FilledTonalButton(
-                    enabled = !busyAi && messages.isNotEmpty(),
-                    onClick = {
-                        val c = conv ?: return@FilledTonalButton
-                        busyAi = true
-                        aiStatusNote = "Đang soạn nháp trả lời..."
-                        createdDraft = false
-                        scope.launch {
-                            val style = Prefs.replyStyle(ctx)
-                            val zh = Prefs.zhBeta(ctx)
-                            val res = Graph.llm.draftReply(c.title, messages, style, zh)
-                            val lastIn = messages.lastOrNull { !it.is_outgoing } ?: messages.last()
-                            Graph.repo.saveDraft(
-                                DraftReply(
-                                    conv_id = c.id,
-                                    pkg = c.app_pkg,
-                                    conv_title = c.title,
-                                    thread_key = c.thread_key,
-                                    context_preview = lastIn.body.take(140),
-                                    draft_text = res.text,
-                                    engine_label = res.engineLabel,
-                                    tone_label = PromptBuilder.toneLabel(style),
-                                    ts = System.currentTimeMillis(),
-                                )
-                            )
-                            busyAi = false
-                            createdDraft = true
-                            aiStatusNote = buildString {
-                                append("Đã tạo nháp (${res.engineLabel}) vào tab Nháp để bạn duyệt.")
-                                if (!res.error.isNullOrBlank()) append("\nLưu ý Gemma: ${res.error}")
-                            }
-                        }
-                    },
-                ) { Text(if (busyAi) "Đang chạy..." else "✨ Soạn nháp") }
-
                 OutlinedButton(
                     enabled = !busyAi && messages.isNotEmpty(),
                     onClick = {
@@ -191,9 +148,6 @@ fun ThreadScreen(
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.weight(1f),
                     )
-                    if (createdDraft) {
-                        TextButton(onClick = onOpenDrafts) { Text("Mở Nháp →") }
-                    }
                 }
             }
 
@@ -215,40 +169,6 @@ fun ThreadScreen(
                     }
                 }
             }
-
-            if (openTasks.isNotEmpty()) {
-                Card(
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
-                ) {
-                    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            "Việc đã bóc trong hội thoại này:",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        openTasks.take(4).forEach { t ->
-                            Row(
-                                Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text(
-                                    "${TaskType.badge(t.type)} ${TaskType.label(t.type)}: ${t.highlight}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    modifier = Modifier.weight(1f),
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                TextButton(onClick = {
-                                    scope.launch { Graph.repo.setTaskStatus(t.id, 1) }
-                                }) { Text("✓ Xong") }
-                            }
-                        }
-                    }
-                }
-            }
-
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),

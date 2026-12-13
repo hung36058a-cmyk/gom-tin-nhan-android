@@ -35,7 +35,7 @@ object DigestNotifier {
                 "Tóm tắt tin nhắn sáng",
                 NotificationManager.IMPORTANCE_DEFAULT,
             ).apply {
-                description = "Gom nhanh tin chưa đọc, việc cần làm và tin chờ trả lời lúc 7:30 sáng"
+            description = "Tổng hợp tin chưa đọc trong Inbox mỗi sáng"
             }
             nm.createNotificationChannel(ch)
         }

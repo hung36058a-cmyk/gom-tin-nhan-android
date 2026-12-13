@@ -78,43 +78,36 @@ fun Root() {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Chi dung 3 query COUNT(*) sieu nhe o tang Root thay vi tai hang tram dong -> chuyen tab sieu muot!
     val dbState by Graph.dbState.collectAsState()
-    val openTaskCount by if (dbState == Graph.DbState.Ready) {
-        Graph.repo.observeOpenTaskCount().collectAsState(initial = 0)
-    } else {
-        remember { mutableIntStateOf(0) }
-    }
-    val pendingDraftCount by if (dbState == Graph.DbState.Ready) {
-        Graph.repo.observePendingDraftCount().collectAsState(initial = 0)
-    } else {
-        remember { mutableIntStateOf(0) }
-    }
     val shopCatCount by if (dbState == Graph.DbState.Ready) {
         Graph.repo.observeShopCategoryCount().collectAsState(initial = 0)
     } else {
         remember { mutableIntStateOf(0) }
     }
 
+    var settings by remember { mutableStateOf(false) }
+    if (settings) {
+        androidx.activity.compose.BackHandler { settings = false }
+        Column(Modifier.fillMaxSize().padding(12.dp)) {
+            androidx.compose.material3.TextButton(onClick = { settings = false }) { Text("← Inbox") }
+            SettingsScreen(granted = granted, onCheck = {
+                granted = NotificationManagerCompat.getEnabledListenerPackages(ctx).contains(ctx.packageName)
+            })
+        }
+        return
+    }
     val convId = openedConvId
     if (convId != null) {
         ThreadScreen(
             convId = convId,
             onBack = { openedConvId = null },
-            onOpenDrafts = {
-                openedConvId = null
-                tab = 3
-            },
         )
         return
     }
 
     val tabs = listOf(
-        "📥" to "Hộp thư",
-        "✅" to if (openTaskCount > 0) "Việc ($openTaskCount)" else "Việc",
+        "📥" to "Inbox",
         "🛒" to if (shopCatCount > 0) "Shop ($shopCatCount)" else "Shop",
-        "✍️" to if (pendingDraftCount > 0) "Nháp ($pendingDraftCount)" else "Nháp",
-        "⚙️" to "Cài đặt",
     )
 
     Scaffold(
@@ -140,18 +133,9 @@ fun Root() {
                 0 -> InboxScreen(
                     granted = granted,
                     onOpenConv = { openedConvId = it },
-                    onOpenTasks = { tab = 1 },
+                    onSettings = { settings = true },
                 )
-                1 -> TasksScreen(onOpenConv = { openedConvId = it })
-                2 -> ShopPriceScreen(onOpenConv = { openedConvId = it })
-                3 -> DraftsScreen(onOpenConv = { openedConvId = it })
-                4 -> SettingsScreen(
-                    granted = granted,
-                    onCheck = {
-                        granted = NotificationManagerCompat.getEnabledListenerPackages(ctx)
-                            .contains(ctx.packageName)
-                    },
-                )
+                1 -> ShopPriceScreen(onOpenConv = { openedConvId = it })
             }
         }
     }

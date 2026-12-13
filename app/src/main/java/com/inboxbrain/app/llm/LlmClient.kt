@@ -19,7 +19,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
 // Client o process chinh ket noi toi LlmProcessService (:llm) qua Messenger IPC.
-// Neu chua nap model Gemma-3-1B (.task) -> tu dong dung TemplateDraftEngine de test muot ngay lap tuc.
+// Neu chua nap model Gemma-3-1B (.task) -> tu dong dung LocalSummary de test muot ngay lap tuc.
 class LlmClient(private val ctx: Context) : LlmEngine {
 
     private val bindMutex = Mutex()
@@ -138,23 +138,6 @@ class LlmClient(private val ctx: Context) : LlmEngine {
             }
     }
 
-    override suspend fun draftReply(
-        convTitle: String,
-        recentMessages: List<DbMessage>,
-        replyStyle: Int,
-        zhBeta: Boolean,
-    ): LlmResult {
-        if (ModelStore.activeModelPath(ctx) != null) {
-            val prompt = PromptBuilder.buildReplyPrompt(convTitle, recentMessages, replyStyle, zhBeta)
-            val aiRes = generateRaw(prompt, maxTokens = 512)
-            if (aiRes.ok && aiRes.text.isNotBlank()) return aiRes
-            // Neu Gemma loi (vd gia lap x86 hoac thieu RAM), van tra ve nhap nhanh kem ghi chu loi
-            val fb = TemplateDraftEngine.draftReply(recentMessages, replyStyle)
-            return fb.copy(error = aiRes.error)
-        }
-        return TemplateDraftEngine.draftReply(recentMessages, replyStyle)
-    }
-
     override suspend fun summarizeConversation(
         convTitle: String,
         recentMessages: List<DbMessage>,
@@ -163,10 +146,10 @@ class LlmClient(private val ctx: Context) : LlmEngine {
             val prompt = PromptBuilder.buildSummaryPrompt(convTitle, recentMessages)
             val aiRes = generateRaw(prompt, maxTokens = 512)
             if (aiRes.ok && aiRes.text.isNotBlank()) return aiRes
-            val fb = TemplateDraftEngine.summarize(convTitle, recentMessages)
+            val fb = LocalSummary.summarize(convTitle, recentMessages)
             return fb.copy(error = aiRes.error)
         }
-        return TemplateDraftEngine.summarize(convTitle, recentMessages)
+        return LocalSummary.summarize(convTitle, recentMessages)
     }
 
     override suspend fun unload() {
