@@ -79,7 +79,9 @@ fun InboxScreen(
     onSettings: () -> Unit,
 ) {
     DbGate {
-        InboxReady(granted, onOpenConv, onSettings)
+        var showBrief by remember { mutableStateOf(false) }
+        if (showBrief) BriefScreen({ showBrief = false }, onOpenConv)
+        else InboxReady(granted, onOpenConv, onSettings, { showBrief = true })
     }
 }
 
@@ -89,13 +91,13 @@ private fun InboxReady(
     granted: Boolean,
     onOpenConv: (Long) -> Unit,
     onSettings: () -> Unit,
+    onBrief: () -> Unit,
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val diag by NotiDiag.state.collectAsState()
     var q by remember { mutableStateOf("") }
     var selectedPkg by remember { mutableStateOf<String?>(null) }
-    var digestExpanded by remember { mutableStateOf(false) }
     var readAllFeedback by remember { mutableStateOf<String?>(null) }
 
     val convs by remember { Graph.repo.observeConversations() }.collectAsState(initial = emptyList<ConvRow>())
@@ -110,10 +112,6 @@ private fun InboxReady(
         }
     }
 
-    if (digestExpanded) {
-        BriefScreen(onBack = { digestExpanded = false }, onOpenConv = onOpenConv)
-        return
-    }
     val unreadCount = convs.sumOf { it.c.unread_count }
 
     val appPkgs = remember(convs) { convs.map { it.c.app_pkg }.distinct() }
@@ -125,7 +123,6 @@ private fun InboxReady(
         scope.launch {
             Graph.repo.markAllRead()
             val clearedNoti = NotiCollectorService.clearUnreadStatusBarNotifications(ctx)
-            digestExpanded = false
             readAllFeedback = if (clearedNoti > 0) {
                 "✓ Đã đọc hết & dọn $clearedNoti thông báo trên thanh trạng thái."
             } else {
@@ -210,7 +207,7 @@ private fun InboxReady(
             }
         }
 
-        FilledTonalButton(onClick = { digestExpanded = true }, modifier = Modifier.fillMaxWidth()) {
+        FilledTonalButton(onClick = onBrief, modifier = Modifier.fillMaxWidth()) {
             Text("Tóm tắt Inbox  ·  @Nhắc tôi  ·  📌 Ghim")
         }
         readAllFeedback?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
