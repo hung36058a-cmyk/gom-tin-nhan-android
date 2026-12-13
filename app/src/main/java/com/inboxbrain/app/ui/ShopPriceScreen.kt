@@ -114,7 +114,7 @@ private fun ShopPriceReady(onOpenConv: (Long) -> Unit) {
                     ) {
                         item {
                             Text(
-                                "Công tắc để chọn shop. Tích ô bên dưới từng bot để ẩn thông báo riêng sau khi lưu. Trong Telegram, giữ thông báo bật, tắt âm và rung. Các chat trùng tên trong cùng ứng dụng dùng chung lựa chọn.",
+                                "Công tắc để chọn shop. Tích ô từng shop để ẩn thông báo sau khi lưu. Với Zalo, bật thông báo nhóm và để im lặng. Các chat trùng tên trong cùng ứng dụng dùng chung lựa chọn.",
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }
@@ -288,7 +288,8 @@ private fun ShopPriceReady(onOpenConv: (Long) -> Unit) {
         }
 
         TelegramLiveStatus(offers)
-        TelegramImport(teleConvs.filter { it.app_pkg == ShopLinks.WEB && it.is_shop }.map { it.shop_username }.distinct())
+        SyncUi(teleConvs)
+        TelegramImport(teleConvs.mapNotNull(com.inboxbrain.app.work.ShopSync::page).distinct())
         if (offers.isNotEmpty()) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(recentOnly, { recentOnly = true }, { Text("7 ngày qua") })

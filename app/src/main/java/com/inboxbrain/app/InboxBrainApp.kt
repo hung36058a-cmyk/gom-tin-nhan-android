@@ -32,6 +32,7 @@ class InboxBrainApp : Application() {
         if (Application.getProcessName() == packageName) {
             DigestNotifier.ensureChannel(this)
             DigestScheduler.scheduleNext(this)
+            com.inboxbrain.app.work.ShopSync.schedule()
             Graph.scope.launch { Graph.warmUp() }
         }
     }

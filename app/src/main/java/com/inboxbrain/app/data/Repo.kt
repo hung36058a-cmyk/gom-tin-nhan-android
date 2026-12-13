@@ -44,7 +44,7 @@ class Repo(private val db: InboxDb) {
         db.withTransaction {
             val existingId = dao.findConv(e.pkg, tk)
             // Keep inventory-only alerts from selected shops out of personal unread counts.
-            val autoShop = pricedShop || (existingId == null && !e.isOutgoing && !e.collapsed &&
+            val autoShop = pricedShop || (!e.isOutgoing && !e.collapsed &&
                 ShopPriceParser.isShopSource(e.pkg) && normTitle != e.pkg &&
                 dao.importedShopCount(e.pkg, normTitle) == 1)
             val convId = existingId ?: dao.insertConversation(
@@ -115,14 +115,16 @@ class Repo(private val db: InboxDb) {
     }
 
     // One compact source message per selected quote. No unread badges, tasks or inferred identity.
-    suspend fun saveHistory(shops: List<HistoryShop>): Int = db.withTransaction {
+    suspend fun saveHistory(shops: List<HistoryShop>, onlyEnabled: Boolean = false): Int = db.withTransaction {
         var added = 0
         for (shop in shops) {
             val pkg = shop.pkg
             val tk = "export:" + Folding.sha256(shop.key)
             val title = ThreadNormalizer.normalizeTitle(shop.title, pkg)
             val search = Folding.fold(title)
-            val convId = dao.findConv(pkg, tk) ?: dao.insertConversation(
+            val existing = dao.findConv(pkg, tk)
+            if (onlyEnabled && (existing == null || dao.getConversation(existing)?.is_shop != true)) continue
+            val convId = existing ?: dao.insertConversation(
                 Conversation(app_pkg = pkg, thread_key = tk, title = title, title_search = search,
                     last_ts = 0L, is_shop = true)
             )

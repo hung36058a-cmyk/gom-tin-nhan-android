@@ -157,7 +157,7 @@ internal fun TelegramImport(savedPages: List<String>) {
             title = { Text("Đọc giá trang bán") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    Text("Chỉ tải trang HTTPS công khai bạn chọn. Không gửi tin nhắn. Giá được cập nhật khi bạn đọc lại trang.")
+                    Text("Chỉ tải trang HTTPS công khai bạn chọn. Không gửi tin nhắn. Trang đã lưu sẽ được đọc lại khi bật Đồng bộ nền, kể cả qua 4G.")
                     OutlinedTextField(address, { address = it }, label = { Text("https://…") }, enabled = !busy)
                     if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
                     if (busy) LinearProgressIndicator()
