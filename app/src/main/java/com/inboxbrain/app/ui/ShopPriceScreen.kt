@@ -631,7 +631,7 @@ private fun TelegramLiveStatus(rows: List<SourcedOffer>) {
         else -> "Giá mới nhất qua ${ShopLinks.source(latest.first().pkg)} · " + TimeFormat.fullTime(latest.first().ts)
     }
     Column(Modifier.fillMaxWidth().clickable { expanded = true }.padding(bottom = 8.dp)) {
-        Text(label, color = if (enabled && diag.listenerConnected) BrandColors.Emerald else BrandColors.Muted,
+        Text(label, color = if (enabled.isNotEmpty() && diag.listenerConnected) BrandColors.Emerald else BrandColors.Muted,
             style = MaterialTheme.typography.labelMedium)
         latest.firstOrNull()?.let {
             Text("${it.shop_name} · ${it.product_name} · ${it.price_display}  ›",
