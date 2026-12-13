@@ -254,7 +254,7 @@ fun SettingsScreen(granted: Boolean, onCheck: () -> Unit) {
                     val stateText = if (modelSizeMb > 0L) {
                         "✓ Đã sẵn sàng (${modelSizeMb} MB) · Chạy 100% offline trên máy, không gửi dữ liệu lên mạng."
                     } else {
-                        "Chưa nạp Gemma. Có thể xem bản tóm tắt nhanh hoặc mở Mika ngay trong Inbox.",
+                        "Chưa nạp Gemma. Có thể xem bản tóm tắt nhanh hoặc mở Mika ngay trong Inbox."
                     }
                     Text(stateText, style = MaterialTheme.typography.bodySmall)
 
