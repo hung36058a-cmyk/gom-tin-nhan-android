@@ -47,14 +47,16 @@ object Extractor {
     ): List<Extracted> {
         val pkg = sbn.packageName
         if (AppFilter.isSystemNoise(selfPkg, pkg)) return emptyList()
-        if (sbn.isOngoing) return emptyList()
+        val chat = MessageFilter.isGroupChatApp(pkg)
         val n = sbn.notification
         val ex = n.extras ?: return emptyList()
 
+        val hasMessages = !ex.getParcelableArray(Notification.EXTRA_MESSAGES).isNullOrEmpty()
+        if (sbn.isOngoing && !(chat && (hasMessages || n.category == Notification.CATEGORY_MESSAGE))) return emptyList()
         if (!MessageFilter.accept(
                 pkg, n.category, ex.getString(Notification.EXTRA_TEMPLATE), n.channelId,
                 ex.containsKey(Notification.EXTRA_MEDIA_SESSION),
-                !ex.getParcelableArray(Notification.EXTRA_MESSAGES).isNullOrEmpty(),
+                hasMessages,
                 n.actions?.any { a -> a.remoteInputs?.any { it.allowFreeFormInput } == true } == true,
             )
         ) return emptyList()
@@ -62,10 +64,12 @@ object Extractor {
         val isGroupSummary = (n.flags and Notification.FLAG_GROUP_SUMMARY) != 0
         val isTele = ShopPriceParser.isTelegram(pkg)
         val isShopSource = ShopPriceParser.isShopSource(pkg)
-        // Bo qua thong bao gom nhom rong; rieng Telegram neu summary co EXTRA_TEXT_LINES thi van doc tung dong!
-        if (isGroupSummary && !isShopSource) {
-            return emptyList()
-        }
+        val conversation = ex.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()
+            ?.takeIf { it.isNotBlank() }
+        val heading = ex.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.takeIf { it.isNotBlank() }
+            ?: ex.getCharSequence(Notification.EXTRA_TITLE_BIG)?.toString()
+        val actionableSummary = chat || isShopSource || hasMessages || n.category == Notification.CATEGORY_MESSAGE
+        if (isGroupSummary && !actionableSummary) return emptyList()
 
         fun withPrices(rows: List<Extracted>) =
             if (isTele && !isGroupSummary) attachPriceActions(rows,
@@ -88,12 +92,13 @@ object Extractor {
             val user = try {
                 ex.getParcelable<Person>(Notification.EXTRA_MESSAGING_PERSON)
             } catch (_: Exception) { null }
-            val rawConvTitle = ex.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()
-                ?: ex.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+            val rawConvTitle = conversation ?: heading
                 ?: msgs.first().senderPerson?.name?.toString()
             val normTitle = ThreadNormalizer.normalizeTitle(rawConvTitle, pkg)
             val extracted = msgs.mapNotNull { m ->
-                val text = m.text?.toString()?.trim().orEmpty()
+                val text = m.text?.toString()?.trim().orEmpty().ifBlank {
+                    if (chat && m.dataUri != null) "📎 Tệp đính kèm" else ""
+                }
                 if (text.isBlank()) return@mapNotNull null
                 val sender = m.senderPerson?.name?.toString()?.trim()
                 val byPerson = m.senderPerson == null || (user != null && m.senderPerson == user)
@@ -101,7 +106,9 @@ object Extractor {
                     sender != null && sender.equals(knownSelfName, ignoreCase = true)
                 Extracted(
                     pkg = pkg,
-                    title = normTitle,
+                    title = if (chat && isGroupSummary && conversation == null &&
+                        (heading == null || heading.equals(AppFilter.friendlyName(pkg), true) || GroupMessages.isCount(heading))
+                    ) sender ?: normTitle else normTitle,
                     sender = sender,
                     body = text,
                     ts = if (m.timestamp in 1..sbn.postTime) m.timestamp else sbn.postTime,
@@ -113,16 +120,18 @@ object Extractor {
         }
 
         // 2) InboxStyle nhieu dong (Gmail, Telegram gom nhieu bot/chat)
-        val rawTitle = ex.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+        val rawTitle = conversation ?: heading
         val normTitle = ThreadNormalizer.normalizeTitle(rawTitle, pkg)
         val lines = ex.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
         if (!lines.isNullOrEmpty()) {
             val out = lines.mapNotNull { line ->
                 val text = line?.toString()?.trim().orEmpty()
                 if (text.isBlank()) return@mapNotNull null
+                if (chat) return@mapNotNull GroupMessages.fromLine(pkg, normTitle, text,
+                    isGroupSummary, sbn.postTime, knownSelfName)
                 val split = splitBody(isShopSource, normTitle, text)
                 // Neu la Telegram summary ("Shop A: Spotify 35k"), dung ten Shop lam title hoi thoai rieng!
-                val lineTitle = if (isGroupSummary && isShopSource && !split.sender.isNullOrBlank() && split.sender != normTitle) {
+                val lineTitle = if (isGroupSummary && actionableSummary && !split.sender.isNullOrBlank() && split.sender != normTitle) {
                     ThreadNormalizer.normalizeTitle(split.sender, pkg)
                 } else if (isGroupSummary) {
                     return@mapNotNull null
@@ -145,9 +154,17 @@ object Extractor {
         }
 
         // 3) TEXT/BIG_TEXT thong thuong (Zalo, LINE, SMS, Telegram don...)
-        if (isGroupSummary) return emptyList()
+        if (isGroupSummary && !chat) return emptyList()
         val rawBody = ex.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.takeIf { it.isNotBlank() }
             ?: ex.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
+        if (chat) {
+            val body = rawBody.ifBlank { heading?.takeIf(GroupMessages::isCount).orEmpty() }
+            if (body.isBlank()) return emptyList()
+            val parts = if (isGroupSummary && body.lines().all { ": " in it }) body.lines() else listOf(body)
+            return parts.mapNotNull {
+                GroupMessages.fromLine(pkg, normTitle, it, isGroupSummary, sbn.postTime, knownSelfName)
+            }
+        }
         if (rawBody.isBlank()) return emptyList()
         val split = splitBody(isShopSource, normTitle, rawBody)
         val collapsed = collapsedRe.containsMatchIn(split.body)

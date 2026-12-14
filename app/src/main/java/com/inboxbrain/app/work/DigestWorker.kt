@@ -12,15 +12,15 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.work.CoroutineWorker
-import androidx.work.ExistingWorkPolicy
-import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.inboxbrain.app.R
 import com.inboxbrain.app.core.Graph
 import com.inboxbrain.app.core.Prefs
 import com.inboxbrain.app.ui.MainActivity
-import java.util.Calendar
+import kotlinx.coroutines.CancellationException
 import java.util.concurrent.TimeUnit
 
 object DigestNotifier {
@@ -29,17 +29,18 @@ object DigestNotifier {
 
     fun ensureChannel(ctx: Context) {
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (nm.getNotificationChannel(CHANNEL_ID) == null) {
-            val ch = NotificationChannel(
-                CHANNEL_ID,
-                "Tóm tắt tin nhắn sáng",
-                NotificationManager.IMPORTANCE_DEFAULT,
-            ).apply {
-            description = "Tổng hợp tin chưa đọc trong Inbox mỗi sáng"
-            }
-            nm.createNotificationChannel(ch)
-        }
+        val channel = NotificationChannel(
+            CHANNEL_ID, "Bản tin Inbox", NotificationManager.IMPORTANCE_DEFAULT
+        ).apply { description = "Số tin chưa đọc theo ứng dụng, mỗi 1 giờ 15 phút" }
+        nm.createNotificationChannel(channel)
     }
+
+    fun channelBlocked(ctx: Context): Boolean =
+        (ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
+            .getNotificationChannel(CHANNEL_ID)?.importance == NotificationManager.IMPORTANCE_NONE
+
+    fun canPost(ctx: Context): Boolean = hasPostPermission(ctx) &&
+        NotificationManagerCompat.from(ctx).areNotificationsEnabled() && !channelBlocked(ctx)
 
     fun hasPostPermission(ctx: Context): Boolean {
         return if (Build.VERSION.SDK_INT >= 33) {
@@ -50,12 +51,12 @@ object DigestNotifier {
         }
     }
 
-    suspend fun postDigest(ctx: Context, forceWhenEmpty: Boolean = false): Boolean {
-        if (!hasPostPermission(ctx)) return false
+    suspend fun postDigest(ctx: Context, test: Boolean = false): Boolean {
+        if (!canPost(ctx)) return false
         ensureChannel(ctx)
         Graph.warmUp()
         val summary = Graph.repo.buildDigest()
-        if (summary.isEmpty && !forceWhenEmpty) return false
+        if (!test && !Prefs.digestEnabled(ctx)) return false
 
         val intent = Intent(ctx, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -69,7 +70,7 @@ object DigestNotifier {
 
         val noti = NotificationCompat.Builder(ctx, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_noti_digest)
-            .setContentTitle("Tóm tắt Gom tin nhắn")
+            .setContentTitle(if (test) "Bản tin thử" else "Inbox Brain · Tin chưa đọc")
             .setContentText(summary.headline)
             .setStyle(NotificationCompat.BigTextStyle().bigText(summary.notificationBody))
             .setContentIntent(pi)
@@ -77,63 +78,49 @@ object DigestNotifier {
             .build()
 
         NotificationManagerCompat.from(ctx).notify(NOTI_ID, noti)
-        Prefs.setLastDigestTs(ctx, System.currentTimeMillis())
+        if (!test) Prefs.setLastDigestTs(ctx, System.currentTimeMillis())
         return true
     }
 }
 
 object DigestScheduler {
-    private const val UNIQUE_WORK = "daily_morning_digest"
-
-    fun computeDelayMs(timeHm: String, nowMs: Long = System.currentTimeMillis()): Long {
-        val parts = timeHm.split(":")
-        val hour = parts.getOrNull(0)?.toIntOrNull()?.coerceIn(0, 23) ?: 7
-        val minute = parts.getOrNull(1)?.toIntOrNull()?.coerceIn(0, 59) ?: 30
-        val cal = Calendar.getInstance().apply {
-            timeInMillis = nowMs
-            set(Calendar.HOUR_OF_DAY, hour)
-            set(Calendar.MINUTE, minute)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-            if (timeInMillis <= nowMs + 60_000L) {
-                add(Calendar.DAY_OF_YEAR, 1)
-            }
-        }
-        return (cal.timeInMillis - nowMs).coerceAtLeast(60_000L)
-    }
+    const val INTERVAL_MINUTES = 75L
+    private const val UNIQUE_WORK = "inbox_digest_75m"
 
     fun scheduleNext(ctx: Context) {
+        val manager = WorkManager.getInstance(ctx)
+        manager.cancelUniqueWork("daily_morning_digest")
         if (!Prefs.digestEnabled(ctx)) {
-            WorkManager.getInstance(ctx).cancelUniqueWork(UNIQUE_WORK)
+            manager.cancelUniqueWork(UNIQUE_WORK)
             return
         }
-        val delayMs = computeDelayMs(Prefs.digestTime(ctx))
-        val req = OneTimeWorkRequestBuilder<DigestWorker>()
-            .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
+        val work = PeriodicWorkRequestBuilder<DigestWorker>(INTERVAL_MINUTES, TimeUnit.MINUTES)
+            .setInitialDelay(INTERVAL_MINUTES, TimeUnit.MINUTES)
+            .addTag(UNIQUE_WORK)
             .build()
-        WorkManager.getInstance(ctx).enqueueUniqueWork(
-            UNIQUE_WORK,
-            ExistingWorkPolicy.REPLACE,
-            req,
-        )
+        // Reopening the app must never restart the 75-minute clock.
+        manager.enqueueUniquePeriodicWork(UNIQUE_WORK, ExistingPeriodicWorkPolicy.KEEP, work)
     }
+
+    fun isCurrent(tags: Set<String>) = UNIQUE_WORK in tags
 }
 
 class DigestWorker(
     appContext: Context,
     params: WorkerParameters,
 ) : CoroutineWorker(appContext, params) {
-
     override suspend fun doWork(): Result {
-        try {
-            if (Prefs.digestEnabled(applicationContext)) {
-                DigestNotifier.postDigest(applicationContext, forceWhenEmpty = false)
-            }
-        } catch (_: Throwable) {
-            // Khong lam crash nen neu DB dang khoi dong hoac mat quyen
-        } finally {
-            DigestScheduler.scheduleNext(applicationContext)
+        if (!DigestScheduler.isCurrent(tags) || !Prefs.digestEnabled(applicationContext)) {
+            return Result.success()
         }
-        return Result.success()
+        return try {
+            DigestNotifier.postDigest(applicationContext)
+            Result.success()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            com.inboxbrain.app.core.NotiDiag.logError("Bản tin: ${e.javaClass.simpleName}")
+            if (runAttemptCount < 2) Result.retry() else Result.failure()
+        }
     }
 }

@@ -1,5 +1,11 @@
 package com.inboxbrain.app.ui
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import com.inboxbrain.app.core.Prefs
+import com.inboxbrain.app.work.DigestNotifier
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -53,6 +59,16 @@ fun Root() {
     var openedConvId by remember { mutableStateOf<Long?>(null) }
     var granted by remember {
         mutableStateOf(NotificationManagerCompat.getEnabledListenerPackages(ctx).contains(ctx.packageName))
+    }
+
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    LaunchedEffect(granted) {
+        if (granted && Build.VERSION.SDK_INT >= 33 && Prefs.digestEnabled(ctx) &&
+            !DigestNotifier.hasPostPermission(ctx) && Prefs.shouldAskPostPermission(ctx)
+        ) {
+            Prefs.markPostPermissionAsked(ctx)
+            permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
     }
 
     // Nap san ten cac app nhan tin pho bien tren thread nen -> UI khong bao gio khuc khac do PackageManager IPC

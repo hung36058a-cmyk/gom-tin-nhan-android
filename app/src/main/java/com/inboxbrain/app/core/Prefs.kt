@@ -2,8 +2,6 @@ package com.inboxbrain.app.core
 
 import android.content.Context
 
-// Cấu hình user vô app tự chỉnh. Chứa: ten hien thi theo app, giong tra loi,
-// beta tieng Trung, gio im lang + gio tom tat (P3/P4 doc lai).
 object Prefs {
     private fun sp(ctx: Context) = ctx.getSharedPreferences("ib_prefs", Context.MODE_PRIVATE)
 
@@ -21,21 +19,14 @@ object Prefs {
         sp(ctx).edit().putString("self_$pkg", name).apply()
     }
 
-    fun dndStart(ctx: Context): String = sp(ctx).getString("dnd_start", "22:00").orEmpty()
-    fun dndEnd(ctx: Context): String = sp(ctx).getString("dnd_end", "07:00").orEmpty()
-    fun digestTime(ctx: Context): String = sp(ctx).getString("digest_time", "07:30").orEmpty()
-
-    fun setTimes(ctx: Context, dndStart: String, dndEnd: String, digestTime: String) {
-        sp(ctx).edit()
-            .putString("dnd_start", dndStart)
-            .putString("dnd_end", dndEnd)
-            .putString("digest_time", digestTime)
-            .apply()
+    fun shouldAskPostPermission(ctx: Context) = !sp(ctx).getBoolean("asked_digest_post", false)
+    fun markPostPermissionAsked(ctx: Context) {
+        sp(ctx).edit().putBoolean("asked_digest_post", true).apply()
     }
 
     // Loc app: neu user bat "Gom tat ca app" -> cho qua het (tru he thong);
     // neu tat -> theo y user tung app, mac dinh chi bat app nhan tin/mail/SMS.
-    fun allowAllApps(ctx: Context): Boolean = sp(ctx).getBoolean("allow_all_apps", false)
+    fun allowAllApps(ctx: Context): Boolean = sp(ctx).getBoolean("allow_all_apps", true)
     fun setAllowAllApps(ctx: Context, v: Boolean) { sp(ctx).edit().putBoolean("allow_all_apps", v).apply() }
 
     fun isAppEnabled(ctx: Context, pkg: String): Boolean {

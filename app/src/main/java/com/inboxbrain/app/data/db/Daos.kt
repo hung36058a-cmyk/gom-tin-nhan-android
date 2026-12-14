@@ -13,6 +13,8 @@ data class ConvRow(
     val open_tasks: Int = 0,
 )
 
+data class MessageSender(val sender: String?, val is_outgoing: Boolean)
+
 data class SourcedOffer(@Embedded val offer: ShopOffer, val source_key: String, val source_message: String)
 
 @Dao
@@ -54,6 +56,9 @@ interface InboxDao {
     )
     suspend fun updateConvShop(id: Long, isShop: Boolean, username: String)
 
+    @Query("SELECT sender, is_outgoing FROM messages WHERE hash = :hash AND ts = :ts")
+    suspend fun existingSenders(hash: String, ts: Long): List<MessageSender>
+
     // IGNORE: insert trung (onNotificationPosted ban lai / backfill) -> tra -1, khong tinh unread
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertMessage(m: Message): Long
@@ -61,13 +66,13 @@ interface InboxDao {
     @Query(
         "SELECT c.*, c.last_preview AS preview, 0 AS open_tasks " +
             "FROM conversations c " +
-            "WHERE c.is_shop = 0 AND c.app_pkg NOT IN (:media) AND c.thread_key NOT LIKE 'export:%' ORDER BY c.last_ts DESC LIMIT 200"
+            "WHERE (c.is_shop = 0 OR c.app_pkg IN ('com.zing.zalo','com.facebook.orca','com.facebook.mlite')) AND c.app_pkg NOT IN (:media) AND c.thread_key NOT LIKE 'export:%' ORDER BY c.last_ts DESC"
     )
     fun observeConversations(media: Set<String>): Flow<List<ConvRow>>
 
     @Query("""SELECT m.id, m.conv_id AS conv, c.title, m.pkg, m.sender, m.body, m.ts, m.is_outgoing AS outgoing
         FROM messages m JOIN conversations c ON c.id = m.conv_id
-        WHERE m.ts >= :since AND (:shops OR c.is_shop = 0) AND m.pkg NOT IN (:media)
+        WHERE m.ts >= :since AND (:shops OR (c.thread_key NOT LIKE 'export:%' AND (c.is_shop = 0 OR c.app_pkg IN ('com.zing.zalo','com.facebook.orca','com.facebook.mlite')))) AND m.pkg NOT IN (:media)
         AND m.nkey NOT GLOB 'demo_*' AND m.pkg != 'com.wangzan101.mika'
         ORDER BY m.ts, m.id""")
     suspend fun brief(since: Long, shops: Boolean, media: Set<String>): List<com.inboxbrain.app.domain.BriefLine>
@@ -78,7 +83,7 @@ interface InboxDao {
     @Query("SELECT * FROM conversations WHERE app_pkg IN ('com.zing.zalo','shop.web') OR app_pkg LIKE '%telegram%' OR app_pkg LIKE '%gram%' OR app_pkg LIKE '%nekox%' ORDER BY last_ts DESC")
     fun observeTelegramConversations(): Flow<List<Conversation>>
 
-    @Query("SELECT * FROM conversations WHERE unread_count > 0 AND is_shop = 0 AND app_pkg NOT IN (:media) ORDER BY last_ts DESC LIMIT 100")
+    @Query("SELECT * FROM conversations WHERE unread_count > 0 AND thread_key NOT LIKE 'export:%' AND (is_shop = 0 OR app_pkg IN ('com.zing.zalo','com.facebook.orca','com.facebook.mlite')) AND app_pkg NOT IN (:media) ORDER BY last_ts DESC")
     suspend fun unreadConversationsSnapshot(media: Set<String>): List<Conversation>
 
     @Query("SELECT * FROM (SELECT * FROM messages WHERE conv_id = :convId ORDER BY ts DESC, id DESC LIMIT 500) ORDER BY ts ASC, id ASC")

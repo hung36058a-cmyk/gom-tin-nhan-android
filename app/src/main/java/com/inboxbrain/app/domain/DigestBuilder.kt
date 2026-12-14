@@ -69,7 +69,7 @@ object DigestBuilder {
         actionCount: Int,
     ): String {
         if (totalUnread == 0 && replyCount == 0 && actionCount == 0) {
-            return "Sạch sẽ — chưa có tin chưa đọc hay việc mới"
+            return "Không có tin chưa đọc"
         }
         val parts = mutableListOf<String>()
         if (totalUnread > 0) {
@@ -104,7 +104,7 @@ object DigestBuilder {
             }
         }
         if (lines.isEmpty()) {
-            return "Không có tin nhắn chưa đọc hay việc tồn đọng mới."
+            return "Bạn đã đọc hết tin trong Inbox."
         }
         return lines.joinToString("\n")
     }

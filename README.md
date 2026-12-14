@@ -19,16 +19,10 @@ Trong **Shop**, chọn **Nhập JSON**, **Dán giá** hoặc **Trang web**. App 
 - Android đọc lần lượt nội dung chữ và nhãn nút có trong JSON. Chỉ các dòng có giá được chọn mới lưu vào cơ sở dữ liệu mã hóa. Tiền USD ước tính theo 25.500đ. So sánh giá mới nhất theo từng gói và từng đơn vị. Kiểm tra ngày, dòng gốc và điều kiện bán trước khi mua.
 - Lịch sử là ảnh chụp tại lúc xuất. [Telegram](https://core.telegram.org/import-export) giới hạn nội dung xuất từ nhóm và kênh công khai. Bảng giá nằm trong hình, tin ẩn hoặc nút không có trong tệp cần nhập qua **Dán giá**. Để nhận tin tiếp theo, bật thông báo và xem trước nội dung cho shop trong Telegram, cấp quyền đọc thông báo cho app. Có thể nhập lại lịch sử nếu bị thiếu.
 
-## Trạng thái
+## Inbox và bản tin
 
-- **P1 (xong)**: NotificationListenerService + Room/SQLCipher + FTS4 search không dấu + UI + tự dò tên hiển thị
-- **P2 + P2.5 (xong)**: lọc app rác mặc định + chọn app trong Cài đặt, gom thread chuẩn + màn xem chi tiết hội thoại, bóc 5 nhóm việc regex, tóm tắt sáng 7:30, gom & so sánh giá shop Telegram (acc/API/SaaS) kèm nút mở thẳng shop
-- **P3 (xong — v0.3.0)**: LLM on-device (Gemma-3-1B qua MediaPipe `tasks-genai`) chạy ở process `:llm` riêng + chế độ Nháp nhanh dự phòng + tab **Nháp** (hàng chờ duyệt trước khi gửi, không auto-send) + cố định debug keystore để cài đè mãi mãi
-- **P4 (tiếp theo)**: suppress notification (DND theo lịch 22:00–7:00 + per-app silent), tuning pin One UI
-
-## Kiến trúc
-
-- `collector/` — NotificationListenerService, rebind khi bị kill, backfill khi reconnect, dedupe bằng hash
-- `data/` — Room + SQLCipher, key bọc bằng AndroidKeyStore; FTS4 với cột không dấu (unicode61 không fold dấu tiếng Việt)
-- `ui/` — Compose 3 tab: Hộp thư hợp nhất / Việc cần làm / Nháp
-- `llm/` (P3) — interface LlmEngine, chạy trong process `:llm` riêng
+- Trong **Inbox → Cài đặt**, cấp quyền đọc thông báo và bật Zalo, Messenger. Bật thông báo và xem trước nội dung trong từng nhóm. Có thể chọn chế độ im lặng để tránh âm thanh.
+- **Quét lại tin nhóm** kiểm tra các thông báo Zalo và Messenger vẫn còn hiển thị. App không thể lấy lịch sử đã bị xóa khỏi thanh thông báo hoặc nội dung nhóm không gửi cho Android. Nếu chỉ có số lượng, Inbox lưu thông báo đó một lần thay vì tạo tin giả.
+- Tin nhóm Zalo vẫn có mặt trong Inbox kể cả khi có giá trong Shop. Dữ liệu giá nhập từ tệp và website được tách riêng. Các ứng dụng ngoài danh sách mặc định cần có dấu hiệu tin nhắn hoặc email. Có thể tắt từng nguồn trong **Các ứng dụng khác**.
+- Bản tin hiện số chưa đọc trong Inbox theo ứng dụng mỗi 75 phút, kể cả khi bằng 0. Cấp quyền gửi thông báo rồi bấm **Gửi thử ngay**. Android có thể trì hoãn khi tiết kiệm pin. Đọc tin trong ứng dụng gốc không tự xóa trạng thái chưa đọc trong Inbox.
+- Tên nhận diện lượt nhắc được chỉnh tại **Tóm tắt Inbox**. Bản tin chạy trên máy, không gửi nội dung tới API AI.

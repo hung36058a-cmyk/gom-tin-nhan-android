@@ -16,7 +16,19 @@ import java.lang.ref.WeakReference
 
 class NotiCollectorService : NotificationListenerService() {
 
+    // Accessed on the main thread by the listener callbacks and Settings.
+    private val snapshots = mutableMapOf<String, List<Extracted>>()
+
     companion object {
+        fun rescanChats(): Int? {
+            val svc = instanceRef?.get() ?: return null
+            val current = runCatching { svc.activeNotifications }.getOrNull() ?: return null
+            val chats = current.filter { MessageFilter.isGroupChatApp(it.packageName) &&
+                Prefs.isAppEnabled(svc, it.packageName) }
+            chats.forEach { svc.handle(it) }
+            return chats.size
+        }
+
         @Volatile
         private var instanceRef: WeakReference<NotiCollectorService>? = null
 
@@ -53,6 +65,7 @@ class NotiCollectorService : NotificationListenerService() {
     override fun onListenerConnected() {
         instanceRef = WeakReference(this)
         val active = try { activeNotifications?.toList().orEmpty() } catch (_: Exception) { emptyList() }
+        snapshots.clear()
         NotiDiag.onConnected(active.size)
         // backfill: dedupe bang hash chan trung
         active.forEach { handle(it) }
@@ -62,6 +75,10 @@ class NotiCollectorService : NotificationListenerService() {
         instanceRef = null
         NotiDiag.onDisconnected()
         requestRebind(ComponentName(this, NotiCollectorService::class.java))
+    }
+
+    override fun onNotificationRemoved(sbn: StatusBarNotification) {
+        snapshots.remove(sbn.key)
     }
 
     override fun onDestroy() {
@@ -79,11 +96,11 @@ class NotiCollectorService : NotificationListenerService() {
         val pkg = sbn.packageName
         if (pkg == packageName) return
         if (AppFilter.isSystemNoise(packageName, pkg)) return
-        if (sbn.isOngoing) return
+        val chat = MessageFilter.isGroupChatApp(pkg)
+        if (sbn.isOngoing && !chat) return
 
         val isGroupSummary = (sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0
         val shopSource = ShopPriceParser.isShopSource(pkg)
-        if (isGroupSummary && !ShopPriceParser.isShopSource(pkg)) return
 
         val postTime = sbn.postTime
         val enabled = Prefs.isAppEnabled(this, pkg)
@@ -99,16 +116,34 @@ class NotiCollectorService : NotificationListenerService() {
         }
 
         val knownSelf = Prefs.selfName(this, pkg)
-        val items = try {
+        val extracted = try {
             Extractor.extract(packageName, sbn, knownSelf)
         } catch (e: Exception) {
             NotiDiag.logError("Extractor ($pkg): ${e.message}")
             return
         }
-        if (items.isEmpty()) {
+        if (extracted.isEmpty()) {
             if (!isGroupSummary) NotiDiag.logEvent("⊘ $pkg không có chữ để gom")
             return
         }
+
+        val items = if (chat) {
+            val rows = if (isGroupSummary) {
+                val children = runCatching { activeNotifications }.getOrNull().orEmpty()
+                    .filter { it.packageName == pkg && it.groupKey == sbn.groupKey &&
+                        (it.notification.flags and Notification.FLAG_GROUP_SUMMARY) == 0 }
+                    .flatMap { child ->
+                        runCatching { Extractor.extract(packageName, child, knownSelf) }.getOrDefault(emptyList())
+                    }
+                GroupMessages.uncovered(extracted, children)
+            } else extracted
+            val previous = snapshots.put(sbn.key, rows).orEmpty()
+            val extras = sbn.notification.extras
+            val stacked = extras?.containsKey(Notification.EXTRA_TEXT_LINES) == true ||
+                (isGroupSummary && extras?.containsKey(Notification.EXTRA_MESSAGES) != true && rows.size > 1)
+            if (stacked) GroupMessages.fresh(rows, previous) else rows
+        } else extracted
+        if (items.isEmpty()) return
 
         try {
             if (!isGroupSummary) items.firstOrNull()?.let { first ->
@@ -123,11 +158,14 @@ class NotiCollectorService : NotificationListenerService() {
             try {
                 Graph.warmUp()
                 Graph.repo.recordSeenApp(pkg, appLabel, postTime)
+                val occurrences = mutableMapOf<Extracted, Long>()
                 for (e in items) {
                     // Dedupe theo (pkg + tieu de da chuan hoa + noi dung) -> tranh trung giua thong bao con va summary
                     val normTitle = ThreadNormalizer.normalizeTitle(e.title, e.pkg)
                     val h = Folding.sha256("${e.pkg}|${Folding.fold(normTitle)}|${e.body}")
-                    Graph.repo.ingest(e, sbn.key, 0L, h)
+                    val occurrence = if (chat) occurrences.getOrDefault(e, 0L) else 0L
+                    occurrences[e] = occurrence + 1L
+                    Graph.repo.ingest(e, sbn.key, occurrence, h)
                 }
                 if (shopSource && !isGroupSummary && sbn.isClearable &&
                     TelegramDismissal.shouldHide(pkg, items, Prefs.hiddenTelegramChats(this@NotiCollectorService))
@@ -144,9 +182,9 @@ class NotiCollectorService : NotificationListenerService() {
                         NotiDiag.logError("Đã lưu nhưng không ẩn được thông báo $appLabel: ${e.message}")
                     }
                 }
-                val titlePreview = items.first().title.orEmpty().take(28)
-                NotiDiag.logEvent("✓ $appLabel · $titlePreview (+${items.size})", saved = true)
+                NotiDiag.logEvent("✓ $appLabel · Đã xử lý ${items.size} dòng", saved = true)
             } catch (t: Throwable) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { snapshots.remove(sbn.key) }
                 NotiDiag.logError("Ingest ($appLabel): ${t.stackTraceToString()}")
             }
         }

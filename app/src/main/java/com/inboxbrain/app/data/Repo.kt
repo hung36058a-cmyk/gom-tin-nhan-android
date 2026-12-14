@@ -37,6 +37,14 @@ class Repo(private val db: InboxDb) {
         val detectedUser = if (ShopPriceParser.isTelegram(e.pkg)) ShopPriceParser.extractUsername(normTitle).orEmpty() else ""
 
         db.withTransaction {
+            // Keep the v0.5.13 hash for upgrades. The extra index slot distinguishes
+            // identical texts sent in the same millisecond and repeated InboxStyle lines.
+            val slot = if (MessageFilter.isGroupChatApp(e.pkg)) {
+                val existing = dao.existingSenders(msgHash, e.ts)
+                if (existing.count { it.sender == e.sender && it.is_outgoing == e.isOutgoing } > un)
+                    return@withTransaction
+                existing.size.toLong()
+            } else un
             val existingId = dao.findConv(e.pkg, tk)
             // Keep inventory-only alerts from selected shops out of personal unread counts.
             val autoShop = pricedShop || (!e.isOutgoing && !e.collapsed &&
@@ -75,7 +83,7 @@ class Repo(private val db: InboxDb) {
                     pkg = e.pkg,
                     nkey = nkey,
                     hash = msgHash,
-                    un = un,
+                    un = slot,
                 )
             )
 
@@ -87,7 +95,8 @@ class Repo(private val db: InboxDb) {
                     for (o in offers) {
                         dao.insertShopOffer(toEntity(convId, inserted, e.pkg, normTitle, shopUsername, e.ts, o))
                     }
-                } else if (!e.isOutgoing) {
+                }
+                if (!e.isOutgoing && (!isShopConv || MessageFilter.isGroupChatApp(e.pkg))) {
                     dao.bumpUnread(convId)
                 }
             }
