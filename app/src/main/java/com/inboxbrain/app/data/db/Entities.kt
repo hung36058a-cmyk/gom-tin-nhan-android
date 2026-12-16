@@ -154,3 +154,10 @@ data class DraftReply(
     val status: Int = 0,
     val ts: Long,
 )
+
+/** Only these messages are visible in Shop. Original records remain untouched on upgrade. */
+@Entity(tableName = "sale_index")
+data class SaleIndex(@PrimaryKey val msg_id: Long, val kind: String)
+
+@Entity(tableName = "blocked_sources", primaryKeys = ["platform", "name"])
+data class BlockedSource(val platform: String, val name: String)

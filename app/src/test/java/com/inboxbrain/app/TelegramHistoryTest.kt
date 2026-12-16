@@ -218,8 +218,8 @@ class TelegramHistoryTest {
         assertFalse(accept(category = "progress"))
         assertFalse(accept(pkg = "com.generic.unknown"))
         assertTrue(accept())
-        assertTrue(accept(pkg = "com.other", category = "msg"))
-        assertTrue(accept(pkg = "com.google.android.apps.messaging", messages = true))
+        assertFalse(accept(pkg = "com.other", category = "msg"))
+        assertFalse(accept(pkg = "com.google.android.apps.messaging", messages = true))
     }
 
     @Test

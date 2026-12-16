@@ -17,8 +17,42 @@ data class MessageSender(val sender: String?, val is_outgoing: Boolean)
 
 data class SourcedOffer(@Embedded val offer: ShopOffer, val source_key: String, val source_message: String)
 
+data class SaleRow(@Embedded val message: Message, val title: String, val kind: String)
+
 @Dao
 interface InboxDao {
+    @Query("""SELECT EXISTS(SELECT 1 FROM messages WHERE hash=:hash AND ts BETWEEN :ts-60000 AND :ts+60000
+        AND ((nkey LIKE 'td:%') != :fromApi OR (nkey=:key AND ts=:ts)))""")
+    suspend fun duplicateTelegram(hash: String, ts: Long, fromApi: Boolean, key: String): Boolean
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun indexSale(row: SaleIndex): Long
+
+    @Query("SELECT EXISTS(SELECT 1 FROM blocked_sources WHERE platform = :platform AND name = :name)")
+    suspend fun isBlocked(platform: String, name: String): Boolean
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun block(row: BlockedSource)
+
+    @Query("DELETE FROM blocked_sources WHERE platform = :platform AND name = :name")
+    suspend fun unblock(platform: String, name: String)
+
+    @Query("UPDATE conversations SET is_shop = :enabled WHERE app_pkg IN (:packages) AND title_search = :name")
+    suspend fun enableMatching(packages: Set<String>, name: String, enabled: Boolean)
+
+    @Query("""SELECT m.*, c.title, s.kind FROM messages m JOIN sale_index s ON s.msg_id=m.id
+        JOIN conversations c ON c.id=m.conv_id WHERE c.is_shop=1 AND m.pkg IN (:packages)
+        AND (m.body_search LIKE :pattern OR c.title_search LIKE :pattern)
+        ORDER BY m.ts DESC, m.id DESC LIMIT :limit""")
+    fun observeSales(packages: Set<String>, pattern: String, limit: Int): Flow<List<SaleRow>>
+
+    @Query("""SELECT COUNT(*) FROM sale_index s JOIN messages m ON m.id=s.msg_id
+        JOIN conversations c ON c.id=m.conv_id WHERE s.msg_id>:id AND c.is_shop=1""")
+    suspend fun newSalesSince(id: Long): Int
+
+    @Query("SELECT COALESCE(MAX(id),0) FROM messages")
+    suspend fun maxMessageId(): Long
+
     @Query("SELECT id FROM conversations WHERE app_pkg = :pkg AND thread_key = :tk LIMIT 1")
     suspend fun findConv(pkg: String, tk: String): Long?
 
@@ -80,13 +114,15 @@ interface InboxDao {
     @Query("SELECT COUNT(DISTINCT product_key) FROM shop_offers o JOIN conversations c ON c.id = o.conv_id JOIN messages m ON m.id = o.msg_id WHERE c.is_shop = 1 AND m.nkey NOT GLOB 'demo_*'")
     fun observeShopCategoryCount(): Flow<Int>
 
-    @Query("SELECT * FROM conversations WHERE app_pkg IN ('com.zing.zalo','shop.web') OR app_pkg LIKE '%telegram%' OR app_pkg LIKE '%gram%' OR app_pkg LIKE '%nekox%' ORDER BY last_ts DESC")
-    fun observeTelegramConversations(): Flow<List<Conversation>>
+    @Query("""SELECT * FROM conversations c WHERE app_pkg IN (:packages)
+        AND EXISTS(SELECT 1 FROM messages m JOIN sale_index s ON s.msg_id=m.id WHERE m.conv_id=c.id)
+        ORDER BY last_ts DESC""")
+    fun observeTelegramConversations(packages: Set<String>): Flow<List<Conversation>>
 
     @Query("SELECT * FROM conversations WHERE unread_count > 0 AND thread_key NOT LIKE 'export:%' AND (is_shop = 0 OR app_pkg IN ('com.zing.zalo','com.facebook.orca','com.facebook.mlite')) AND app_pkg NOT IN (:media) ORDER BY last_ts DESC")
     suspend fun unreadConversationsSnapshot(media: Set<String>): List<Conversation>
 
-    @Query("SELECT * FROM (SELECT * FROM messages WHERE conv_id = :convId ORDER BY ts DESC, id DESC LIMIT 500) ORDER BY ts ASC, id ASC")
+    @Query("SELECT * FROM (SELECT m.* FROM messages m JOIN sale_index s ON s.msg_id=m.id JOIN conversations c ON c.id=m.conv_id WHERE m.conv_id = :convId AND c.is_shop=1 ORDER BY m.ts DESC, m.id DESC LIMIT 500) ORDER BY ts ASC, id ASC")
     fun observeMessages(convId: Long): Flow<List<Message>>
 
     @Query("SELECT * FROM messages WHERE conv_id = :convId ORDER BY ts DESC, id DESC LIMIT :limit")
@@ -148,17 +184,19 @@ interface InboxDao {
     @Query("""
         SELECT o.*, c.thread_key AS source_key, m.nkey AS source_message FROM shop_offers o
         JOIN conversations c ON c.id = o.conv_id JOIN messages m ON m.id = o.msg_id
-        WHERE c.is_shop = 1 AND m.nkey NOT GLOB 'demo_*' AND NOT EXISTS (
-            SELECT 1 FROM shop_offers newer JOIN messages nm ON nm.id = newer.msg_id
+        JOIN sale_index s ON s.msg_id=m.id
+        WHERE c.is_shop = 1 AND o.pkg IN (:packages) AND m.nkey NOT GLOB 'demo_*' AND NOT EXISTS (
+            SELECT 1 FROM shop_offers newer JOIN messages nm ON nm.id = newer.msg_id JOIN sale_index ns ON ns.msg_id=nm.id
             WHERE nm.nkey NOT GLOB 'demo_*' AND newer.conv_id = o.conv_id AND newer.product_key = o.product_key
             AND newer.plan_duration = o.plan_duration AND newer.unit_label = o.unit_label
             AND (newer.ts > o.ts OR (newer.ts = o.ts AND newer.id > o.id))
         )
     """)
-    fun observeShopOffers(): Flow<List<SourcedOffer>>
+    fun observeShopOffers(packages: Set<String>): Flow<List<SourcedOffer>>
 
     @Query("UPDATE shop_offers SET shop_username = :username WHERE conv_id = :convId AND shop_username NOT LIKE 'https://%'")
     suspend fun updateOffersUsername(convId: Long, username: String)
+
 
     @Query("DELETE FROM shop_offers WHERE conv_id = :convId")
     suspend fun deleteOffersInConv(convId: Long)

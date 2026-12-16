@@ -57,6 +57,7 @@ private fun ShopPriceReady(onOpenConv: (Long) -> Unit) {
     val offers by remember { Graph.repo.observeShopOffers() }.collectAsState(initial = emptyList<SourcedOffer>())
     val teleConvs by remember { Graph.repo.observeTelegramConversations() }.collectAsState(initial = emptyList<Conversation>())
 
+    var feed by remember { mutableStateOf(true) }
     var query by remember { mutableStateOf("") }
     var selectedCategoryKey by remember { mutableStateOf<String?>(null) }
     var actionNote by remember { mutableStateOf<String?>(null) }
@@ -104,11 +105,11 @@ private fun ShopPriceReady(onOpenConv: (Long) -> Unit) {
         var hidden by remember { mutableStateOf(Prefs.hiddenTelegramChats(ctx)) }
         AlertDialog(
             onDismissRequest = { showTelePicker = false },
-            title = { Text("Chọn shop Telegram, Zalo hoặc web") },
+            title = { Text("Nguồn Zalo và Telegram") },
             text = {
                 if (teleConvs.isEmpty()) {
                     Text(
-                        "Chưa thấy cuộc trò chuyện. Dùng Nhập lịch sử Telegram hoặc bật thông báo và xem trước nội dung cho shop.",
+                        "Chưa thấy tin bán mới. Bật xem trước thông báo và chờ lượt quét 100 phút.",
                         style = MaterialTheme.typography.bodySmall,
                     )
                 } else {
@@ -118,11 +119,11 @@ private fun ShopPriceReady(onOpenConv: (Long) -> Unit) {
                     ) {
                         item {
                             Text(
-                                "Công tắc để chọn shop. Tích ô từng shop để ẩn thông báo sau khi lưu. Với Zalo, bật thông báo nhóm và để im lặng. Các chat trùng tên trong cùng ứng dụng dùng chung lựa chọn.",
+                                "Tắt để ngừng gom và ẩn tin cũ. Bật lại để hiện. Các nguồn trùng tên trong cùng ứng dụng dùng chung lựa chọn.",
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }
-                        items(teleConvs, key = { it.id }) { c ->
+                        items(teleConvs.distinctBy { ShopLinks.source(it.app_pkg) to it.title_search }, key = { it.id }) { c ->
                             Column {
                                 Row(
                                     Modifier.fillMaxWidth(),
@@ -132,7 +133,7 @@ private fun ShopPriceReady(onOpenConv: (Long) -> Unit) {
                                     Column(Modifier.weight(1f)) {
                                         Text("${ShopLinks.source(c.app_pkg)} · ${c.title}", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         Text(
-                                            if (c.thread_key.startsWith("export:")) "Bảng giá đã nhập" else if (c.is_shop) "Đang là Shop báo giá" else "Đang ở Hộp thư",
+                                            if (c.is_shop) "Đang gom tin bán hàng" else "Đã loại trừ",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = BrandColors.Muted,
                                         )
@@ -270,24 +271,12 @@ private fun ShopPriceReady(onOpenConv: (Long) -> Unit) {
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    "Shop so sánh giá",
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                )
-                Text(
-                    if (realCount > 0) "$realCount mục · ưu tiên 1 tháng"
-                    else if (monthlyOnly) "Chưa có gói 1 tháng trong thời gian chọn"
-                    else if (offers.isNotEmpty() && recentOnly) "Chưa có giá trong 7 ngày qua" else "Nhập lịch sử hoặc dán báo giá từ bot",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (realCount > 0) BrandColors.Emerald else BrandColors.Muted,
-                )
-            }
+            FilterChip(feed, { feed = true }, { Text("Tin bán") })
+            FilterChip(!feed, { feed = false }, { Text("So giá ($realCount)") })
             FilledTonalButton(
                 onClick = { showTelePicker = true },
                 shape = RoundedCornerShape(20.dp),
-            ) { Text("+ Chọn shop") }
+            ) { Text("Nguồn") }
         }
 
         if (actionNote != null) {
@@ -301,8 +290,7 @@ private fun ShopPriceReady(onOpenConv: (Long) -> Unit) {
 
         TelegramLiveStatus(offers)
         SyncUi(teleConvs)
-        TelegramImport(teleConvs.mapNotNull(com.inboxbrain.app.work.ShopSync::page).distinct())
-        if (offers.isNotEmpty()) {
+        if (!feed && offers.isNotEmpty()) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 item { FilterChip(monthlyOnly, { monthlyOnly = !monthlyOnly }, { Text("Chỉ 1 tháng") }) }
                 item { FilterChip(recentOnly, { recentOnly = true }, { Text("7 ngày qua") }) }
@@ -321,7 +309,7 @@ private fun ShopPriceReady(onOpenConv: (Long) -> Unit) {
                 unfocusedBorderColor = BrandColors.Border,
             ),
             singleLine = true,
-            placeholder = { Text("Tìm gói, ví dụ Claude API Sonnet 10M") },
+            placeholder = { Text("Tìm sản phẩm, dịch vụ hoặc shop") },
             trailingIcon = {
                 if (query.isNotEmpty()) {
                     TextButton(onClick = { query = "" }) { Text("✕") }
@@ -331,11 +319,13 @@ private fun ShopPriceReady(onOpenConv: (Long) -> Unit) {
 
         Spacer(Modifier.height(10.dp))
 
-        if (filteredCategories.isEmpty()) {
+        if (feed) {
+            SaleFeed(query, onOpenConv)
+        } else if (filteredCategories.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                 Text(
                     if (monthlyOnly && query.isBlank()) "Không có gói 1 tháng. Bỏ lọc để xem kỳ hạn khác."
-                    else if (query.isBlank()) "Chưa có báo giá. Nhập lịch sử Telegram hoặc chờ shop gửi tin có giá."
+                    else if (query.isBlank()) "Chưa có báo giá trong các lượt quét mới."
                     else "Chưa có báo giá khớp với \"$query\".",
                     style = MaterialTheme.typography.bodyMedium,
                     color = BrandColors.Muted,
@@ -620,6 +610,7 @@ private fun SellerRankCard(
 
             Spacer(Modifier.height(6.dp))
             Text(ShopRanking.stockLabel(offer), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+            Text(com.inboxbrain.app.domain.SaleFilter.quality(offer.raw_line), style = MaterialTheme.typography.bodySmall)
             if (offer.raw_line.isNotBlank()) {
                 Text("Trích tin · ${offer.raw_line}", style = MaterialTheme.typography.bodySmall, color = BrandColors.Muted)
             }
@@ -642,7 +633,7 @@ private fun TelegramLiveStatus(rows: List<SourcedOffer>) {
     val label = when {
         enabled.isEmpty() -> "Telegram và Zalo đang tắt trong bộ lọc ứng dụng"
         !diag.listenerConnected -> "Đang chờ kết nối quyền đọc thông báo"
-        latest.isEmpty() -> "Đang nghe $enabled · Chưa nhận giá qua thông báo"
+        latest.isEmpty() -> "$enabled · Chưa có giá từ lần quét mới"
         else -> "Giá mới nhất qua ${ShopLinks.source(latest.first().pkg)} · " + TimeFormat.fullTime(latest.first().ts)
     }
     Column(Modifier.fillMaxWidth().clickable { expanded = true }.padding(bottom = 8.dp)) {
@@ -659,7 +650,7 @@ private fun TelegramLiveStatus(rows: List<SourcedOffer>) {
         text = {
             LazyColumn(Modifier.heightIn(max = 410.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 item {
-                    Text("Chỉ hiện giá đọc được qua thông báo. Tin bị tắt, thiếu nội dung hoặc chỉ có ảnh có thể bị bỏ sót. Để bổ sung, nhập lại lịch sử Telegram.",
+                    Text("Chỉ hiện giá đọc được qua thông báo. Tin bị tắt, thiếu nội dung hoặc chỉ có ảnh có thể bị bỏ sót. Có thể kết nối Telegram trong Đồng bộ nền.",
                         style = MaterialTheme.typography.bodySmall)
                 }
                 items(latest, key = { it.id }) { o ->
@@ -673,4 +664,32 @@ private fun TelegramLiveStatus(rows: List<SourcedOffer>) {
         },
         confirmButton = { TextButton(onClick = { expanded = false }) { Text("Đóng") } }
     )
+}
+
+@Composable
+private fun SaleFeed(query: String, open: (Long) -> Unit) {
+    var limit by remember(query) { mutableIntStateOf(100) }
+    val sales by remember(query, limit) { Graph.repo.observeSales(query, limit) }
+        .collectAsState(initial = emptyList())
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 18.dp)) {
+        if (sales.isEmpty()) item {
+            Text(if (query.isBlank()) "Chờ tin rao bán, khuyến mãi và cập nhật kho. Hãy bật xem trước thông báo Zalo và Telegram."
+                else "Không có tin bán hàng phù hợp.", color = BrandColors.Muted)
+        }
+        items(sales, key = { it.message.id }) { sale ->
+            val msg = sale.message
+            Surface(onClick = { open(msg.conv_id) }, color = Color.White, shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, BrandColors.Border)) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text("${sale.kind} · ${ShopLinks.source(msg.pkg)} · ${TimeFormat.fullTime(msg.ts)}",
+                        style = MaterialTheme.typography.labelMedium, color = BrandColors.Primary)
+                    Text(sale.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(msg.body, maxLines = 6, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
+        if (sales.size == limit) item {
+            TextButton(onClick = { limit += 100 }) { Text("Xem thêm") }
+        }
+    }
 }

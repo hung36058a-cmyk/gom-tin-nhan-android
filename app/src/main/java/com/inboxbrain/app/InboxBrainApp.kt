@@ -5,7 +5,6 @@ import android.content.Intent
 import com.inboxbrain.app.core.Graph
 import com.inboxbrain.app.ui.CrashActivity
 import com.inboxbrain.app.work.DigestNotifier
-import com.inboxbrain.app.work.DigestScheduler
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -31,7 +30,6 @@ class InboxBrainApp : Application() {
         // Chi process chinh moi mo DB va dat lich digest (process :crash va :llm giu nhe RAM)
         if (Application.getProcessName() == packageName) {
             DigestNotifier.ensureChannel(this)
-            DigestScheduler.scheduleNext(this)
             com.inboxbrain.app.work.ShopSync.schedule()
             Graph.scope.launch { Graph.warmUp() }
         }

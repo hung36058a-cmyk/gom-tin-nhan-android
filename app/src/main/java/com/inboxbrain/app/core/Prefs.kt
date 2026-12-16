@@ -24,21 +24,13 @@ object Prefs {
         sp(ctx).edit().putBoolean("asked_digest_post", true).apply()
     }
 
-    // Loc app: neu user bat "Gom tat ca app" -> cho qua het (tru he thong);
-    // neu tat -> theo y user tung app, mac dinh chi bat app nhan tin/mail/SMS.
-    fun allowAllApps(ctx: Context): Boolean = sp(ctx).getBoolean("allow_all_apps", true)
-    fun setAllowAllApps(ctx: Context, v: Boolean) { sp(ctx).edit().putBoolean("allow_all_apps", v).apply() }
-
-    fun isAppEnabled(ctx: Context, pkg: String): Boolean {
-        val key = "app_en_$pkg"
-        val p = sp(ctx)
-        if (p.contains(key)) return p.getBoolean(key, false)
-        if (allowAllApps(ctx)) return true
-        return AppFilter.isDefaultAllowed(pkg)
-    }
+    fun isAppEnabled(ctx: Context, pkg: String): Boolean =
+        AppFilter.isDefaultAllowed(pkg) && sp(ctx).getBoolean(
+            if (pkg == "com.zing.zalo") "sales_zalo" else "sales_telegram", true)
 
     fun setAppEnabled(ctx: Context, pkg: String, enabled: Boolean) {
-        sp(ctx).edit().putBoolean("app_en_$pkg", enabled).apply()
+        if (!AppFilter.isDefaultAllowed(pkg)) return
+        sp(ctx).edit().putBoolean(if (pkg == "com.zing.zalo") "sales_zalo" else "sales_telegram", enabled).apply()
     }
 
     fun digestEnabled(ctx: Context): Boolean = sp(ctx).getBoolean("digest_enabled", true)

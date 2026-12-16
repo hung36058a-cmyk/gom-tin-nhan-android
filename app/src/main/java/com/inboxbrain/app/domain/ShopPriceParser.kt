@@ -175,19 +175,7 @@ object ShopPriceParser {
 
     fun isShopSource(pkg: String) = pkg == ShopLinks.ZALO || isTelegram(pkg)
 
-    fun isTelegram(pkg: String): Boolean {
-        val p = pkg.lowercase()
-        return p.contains("telegram") ||
-            p.contains("challegram") ||
-            p.contains("nekogram") ||
-            p.contains("nekox") ||
-            p.contains("ayugram") ||
-            p.contains("exteragram") ||
-            p.contains("cherrygram") ||
-            p.contains("forkgram") ||
-            p.contains("vidogram") ||
-            p.contains("biftogram")
-    }
+    fun isTelegram(pkg: String) = pkg != ShopLinks.ZALO && com.inboxbrain.app.core.AppFilter.isDefaultAllowed(pkg)
 
     fun extractUsername(text: String): String? {
         val m = usernameRe.find(text) ?: return null

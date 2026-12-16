@@ -67,9 +67,9 @@ class P2LogicTest {
     @Test
     fun appFilterDefaultsBlockSystemNoiseAndAllowMessaging() {
         assertTrue(AppFilter.isDefaultAllowed("com.zing.zalo"))
-        assertTrue(AppFilter.isDefaultAllowed("com.facebook.orca"))
-        assertTrue(AppFilter.isDefaultAllowed("com.google.android.gm"))
-        assertTrue(AppFilter.isDefaultAllowed("com.samsung.android.messaging"))
+        assertFalse(AppFilter.isDefaultAllowed("com.facebook.orca"))
+        assertFalse(AppFilter.isDefaultAllowed("com.google.android.gm"))
+        assertFalse(AppFilter.isDefaultAllowed("com.samsung.android.messaging"))
 
         assertFalse(AppFilter.isDefaultAllowed("com.shopee.vn"))
         assertTrue(AppFilter.isSystemNoise("com.inboxbrain.app", "com.android.systemui"))

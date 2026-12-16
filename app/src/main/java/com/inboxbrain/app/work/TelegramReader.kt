@@ -4,7 +4,9 @@ import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.inboxbrain.app.core.Graph
 import com.inboxbrain.app.core.Folding
-import com.inboxbrain.app.data.db.Conversation
+import com.inboxbrain.app.collector.Extracted
+import com.inboxbrain.app.collector.ThreadNormalizer
+import com.inboxbrain.app.core.Prefs
 import com.inboxbrain.app.domain.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
@@ -63,7 +65,7 @@ object TelegramReader {
                                 systemLanguageCode = "vi"
                                 deviceModel = "Android"
                                 systemVersion = android.os.Build.VERSION.RELEASE
-                                applicationVersion = "0.5.9"
+                                applicationVersion = "0.5.15"
                             })
                         }
                         is TdApi.AuthorizationStateWaitPhoneNumber -> stage.value = "phone"
@@ -115,10 +117,7 @@ object TelegramReader {
         return withTimeoutOrNull(12000L) { result.await() }
     }
 
-    suspend fun refresh(sources: List<Conversation>): String {
-        val targets = sources.filter { it.is_shop && it.app_pkg == ShopLinks.TELEGRAM &&
-            it.thread_key.startsWith("export:") }.associateBy { it.thread_key }
-        if (targets.isEmpty()) return "Chưa có bot đã nhập"
+    suspend fun refresh(): String {
         start()
         if (stage.value == "off") return "Chưa kết nối API Telegram"
         if (withTimeoutOrNull(15000L) { stage.first { it == "ready" } } == null)
@@ -134,52 +133,56 @@ object TelegramReader {
         }
         var checked = 0
         var added = 0
+        val now = System.currentTimeMillis()
+        val since = vault.getLong("last_scan", ShopSync.startTime())
+            .coerceIn(now - 172_800_000L, now - 6_000_000L) - 60_000L
+        var partial = false
         for (id in ids) {
-            val key = when {
-                id > 0 -> "bot_chat:$id"
-                id < -1000000000000L -> "public_channel:${-id - 1000000000000L}"
-                else -> continue
-            }
-            val shop = targets["export:" + Folding.sha256(key)] ?: continue
-            val chat = (call(TdApi.GetChat().apply { chatId = id }) as? TdApi.Chat) ?: continue
-            if (id > 0) {
-                val user = call(TdApi.GetUser().apply { userId = id }) as? TdApi.User
-                if (user?.type !is TdApi.UserTypeBot) continue
-            } else if ((chat.type as? TdApi.ChatTypeSupergroup)?.isChannel != true) continue
-            val quotes = mutableListOf<HistoryQuote>()
+            currentCoroutineContext().ensureActive()
+            if (!Prefs.isAppEnabled(Graph.app, ShopLinks.TELEGRAM)) return "Đã tắt Telegram"
+            val chat = call(TdApi.GetChat().apply { chatId = id }) as? TdApi.Chat
+            if (chat == null) { partial = true; continue }
+            if (chat.type is TdApi.ChatTypeSecret || chat.title.isBlank()) continue
+            if (chat.lastMessage?.let { maxOf(it.date, it.editDate) * 1000L < since } == true) continue
+            val title = ThreadNormalizer.normalizeTitle(chat.title, ShopLinks.TELEGRAM)
+            if (Graph.repo.blockedTelegram(title)) continue
             var cursor = 0L
             val seen = hashSetOf<Long>()
-            for (i in 1..4) {
+            for (page in 1..12) {
                 val history = call(TdApi.GetChatHistory().apply {
                     chatId = id
                     fromMessageId = cursor
                     limit = 50
                     onlyLocal = false
-                }) as? TdApi.Messages ?: break
-                if (i == 1) checked++
+                }) as? TdApi.Messages
+                if (history == null) { partial = true; break }
+                if (page == 1) checked++
                 val messages = history.messages.filterNotNull().filter { seen.add(it.id) }
                 if (messages.isEmpty()) break
                 for (m in messages) {
-                    if (m.isOutgoing || m.chatId != id) continue
+                    val timestamp = maxOf(m.date, m.editDate) * 1000L
+                    if (m.isOutgoing || m.chatId != id || m.date * 1000L < ShopSync.startTime() || timestamp < since) continue
                     val text = when (val c = m.content) {
                         is TdApi.MessageText -> c.text.text
                         is TdApi.MessagePhoto -> c.caption.text
                         is TdApi.MessageVideo -> c.caption.text
+                        is TdApi.MessageDocument -> c.caption.text
                         else -> continue
                     }
                     val buttons = (m.replyMarkup as? TdApi.ReplyMarkupInlineKeyboard)?.rows
                         ?.flatMap { row -> row.map { it.text } }.orEmpty()
-                    val body = (listOf(text) + buttons).joinToString("\n")
-                    for (o in ShopPriceParser.parseOffers(body, shop.title, knownOnly = true)) {
-                        quotes.add(HistoryQuote(m.id, maxOf(m.date, m.editDate) * 1000L, o))
-                    }
+                    val body = (listOf(text) + buttons).joinToString("\n").trim()
+                    val item = Extracted(ShopLinks.TELEGRAM, title, title, body, timestamp, false, false)
+                    val hash = Folding.sha256("${item.pkg}|${Folding.fold(title)}|$body")
+                    if (Graph.repo.ingest(item, "td:$id:${m.id}", 0L, hash)) added++
                 }
                 cursor = messages.last().id
-                if (seen.size >= 50 || messages.last().date * 1000L < System.currentTimeMillis() - 172800000L) break
+                if (messages.last().date * 1000L < since) break
+                if (page == 12) partial = true
             }
-            if (quotes.isNotEmpty()) added += Graph.repo.saveHistory(
-                listOf(HistoryShop(key, shop.title, quotes)), onlyEnabled = true)
         }
-        return "Telegram $checked/${targets.size} nguồn · $added giá mới"
+        if (!partial && ids.isNotEmpty()) vault.edit().putLong("last_scan", now).apply()
+        return "Telegram · $checked cuộc trò chuyện · $added tin bán mới" +
+            if (partial || ids.size >= 400) " · Có thể chưa đủ" else ""
     }
 }

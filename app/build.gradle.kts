@@ -12,8 +12,8 @@ android {
         applicationId = "com.inboxbrain.app"
         minSdk = 30
         targetSdk = 34
-        versionCode = 24
-        versionName = "0.5.14"
+        versionCode = 25
+        versionName = "0.5.15"
     }
 
     signingConfigs {

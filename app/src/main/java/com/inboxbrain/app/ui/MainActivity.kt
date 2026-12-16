@@ -55,7 +55,6 @@ class MainActivity : ComponentActivity() {
 fun Root() {
     val ctx = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    var tab by remember { mutableIntStateOf(0) }
     var openedConvId by remember { mutableStateOf<Long?>(null) }
     var granted by remember {
         mutableStateOf(NotificationManagerCompat.getEnabledListenerPackages(ctx).contains(ctx.packageName))
@@ -94,18 +93,11 @@ fun Root() {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val dbState by Graph.dbState.collectAsState()
-    val shopCatCount by if (dbState == Graph.DbState.Ready) {
-        Graph.repo.observeShopCategoryCount().collectAsState(initial = 0)
-    } else {
-        remember { mutableIntStateOf(0) }
-    }
-
     var settings by remember { mutableStateOf(false) }
     if (settings) {
         androidx.activity.compose.BackHandler { settings = false }
         Column(Modifier.fillMaxSize().padding(12.dp)) {
-            androidx.compose.material3.TextButton(onClick = { settings = false }) { Text("← Inbox") }
+            androidx.compose.material3.TextButton(onClick = { settings = false }) { Text("← Shop") }
             SettingsScreen(granted = granted, onCheck = {
                 granted = NotificationManagerCompat.getEnabledListenerPackages(ctx).contains(ctx.packageName)
             })
@@ -121,38 +113,17 @@ fun Root() {
         return
     }
 
-    val tabs = listOf(
-        "📥" to "Inbox",
-        "🛒" to if (shopCatCount > 0) "Shop ($shopCatCount)" else "Shop",
-    )
-
-    Scaffold(
-        containerColor = BrandColors.Canvas,
-        bottomBar = {
-            Column {
-                HorizontalDivider(color = BrandColors.Border)
-                NavigationBar(containerColor = Color.White, tonalElevation = 0.dp) {
-                    tabs.forEachIndexed { i, (iconGlyph, title) ->
-                        NavigationBarItem(
-                            selected = tab == i,
-                            onClick = { tab = i },
-                            icon = { Text(iconGlyph, fontSize = 18.sp) },
-                            label = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        )
-                    }
+    Scaffold(containerColor = BrandColors.Canvas) { pad ->
+        Column(Modifier.padding(pad).fillMaxSize().padding(horizontal = 12.dp)) {
+            androidx.compose.foundation.layout.Row(
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+            ) {
+                Text("Shop", modifier = Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
+                androidx.compose.material3.TextButton(onClick = { settings = true }) {
+                    Text(if (granted) "Cài đặt" else "Bật quyền đọc thông báo")
                 }
             }
-        }
-    ) { pad ->
-        Column(Modifier.padding(pad).fillMaxSize().padding(12.dp)) {
-            when (tab) {
-                0 -> InboxScreen(
-                    granted = granted,
-                    onOpenConv = { openedConvId = it },
-                    onSettings = { settings = true },
-                )
-                1 -> ShopPriceScreen(onOpenConv = { openedConvId = it })
-            }
+            ShopPriceScreen(onOpenConv = { openedConvId = it })
         }
     }
 }

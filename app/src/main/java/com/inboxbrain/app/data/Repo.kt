@@ -12,137 +12,57 @@ import com.inboxbrain.app.data.db.Conversation
 import com.inboxbrain.app.data.db.InboxDb
 import com.inboxbrain.app.data.db.Message
 import com.inboxbrain.app.data.db.SeenApp
-import com.inboxbrain.app.data.db.SelfName
+import com.inboxbrain.app.data.db.SaleIndex
+import com.inboxbrain.app.data.db.BlockedSource
+import com.inboxbrain.app.core.AppFilter
+import com.inboxbrain.app.domain.SaleFilter
+import com.inboxbrain.app.work.ShopSync
 import com.inboxbrain.app.data.db.ShopOffer
 import com.inboxbrain.app.domain.DigestBuilder
 import com.inboxbrain.app.domain.DigestSummary
 import com.inboxbrain.app.domain.ParsedShopOffer
 import com.inboxbrain.app.domain.ShopPriceParser
-import com.inboxbrain.app.domain.HistoryShop
 import com.inboxbrain.app.domain.TelegramShopLink
 import com.inboxbrain.app.domain.ShopLinks
 
 class Repo(private val db: InboxDb) {
     private val dao get() = db.inboxDao()
 
-    suspend fun ingest(e: Extracted, nkey: String, un: Long, msgHash: String) {
-        val normTitle = ThreadNormalizer.normalizeTitle(e.title, e.pkg)
-        val titleSearch = Folding.fold(normTitle)
-        val previewText = e.body.trim().take(160)
-        val tk = ThreadNormalizer.threadKey(e.pkg, normTitle)
-        val looksShop = !e.isOutgoing && !e.collapsed && ShopPriceParser.looksLikeShop(e.pkg, normTitle, e.body)
-        val parsedOffers = if (looksShop) ShopPriceParser.parseOffers(e.body, normTitle, knownOnly = true) else emptyList()
-        // Chi tu dong chuyen sang Shop khi thuc su boc duoc >= 1 san pham/gia -> khong bao gio bi an mat tin!
-        val pricedShop = looksShop && parsedOffers.isNotEmpty()
-        val detectedUser = if (ShopPriceParser.isTelegram(e.pkg)) ShopPriceParser.extractUsername(normTitle).orEmpty() else ""
+    private val packages = AppFilter.DEFAULT_ALLOWED_PACKAGES
+    private fun platform(pkg: String) = if (pkg == ShopLinks.ZALO) pkg else ShopLinks.TELEGRAM
 
-        db.withTransaction {
-            // Keep the v0.5.13 hash for upgrades. The extra index slot distinguishes
-            // identical texts sent in the same millisecond and repeated InboxStyle lines.
-            val slot = if (MessageFilter.isGroupChatApp(e.pkg)) {
-                val existing = dao.existingSenders(msgHash, e.ts)
-                if (existing.count { it.sender == e.sender && it.is_outgoing == e.isOutgoing } > un)
-                    return@withTransaction
-                existing.size.toLong()
-            } else un
-            val existingId = dao.findConv(e.pkg, tk)
-            // Keep inventory-only alerts from selected shops out of personal unread counts.
-            val autoShop = pricedShop || (!e.isOutgoing && !e.collapsed &&
-                ShopPriceParser.isShopSource(e.pkg) && normTitle != e.pkg &&
-                dao.importedShopCount(e.pkg, normTitle) == 1)
-            val convId = existingId ?: dao.insertConversation(
-                Conversation(
-                    app_pkg = e.pkg,
-                    thread_key = tk,
-                    title = normTitle,
-                    title_search = titleSearch,
-                    last_preview = previewText,
-                    last_ts = e.ts,
-                    is_shop = autoShop,
-                    shop_username = detectedUser,
-                )
-            )
-            dao.touchConv(convId, normTitle, titleSearch, previewText, e.ts)
+    suspend fun blockedTelegram(title: String) = dao.isBlocked(ShopLinks.TELEGRAM, Folding.fold(title))
 
-            val conv = dao.getConversation(convId)
-            val isShopConv = (conv?.is_shop == true) || autoShop
-            val shopUsername = conv?.shop_username.orEmpty().ifBlank { detectedUser }
-            if (isShopConv && (conv?.is_shop != true || (detectedUser.isNotBlank() && conv.shop_username.isBlank()))) {
-                dao.updateConvShop(convId, true, shopUsername)
-            }
-
-            val inserted = dao.insertMessage(
-                Message(
-                    conv_id = convId,
-                    sender = e.sender,
-                    body = e.body,
-                    body_search = Folding.fold(e.body),
-                    ts = e.ts,
-                    is_outgoing = e.isOutgoing,
-                    collapsed = e.collapsed,
-                    pkg = e.pkg,
-                    nkey = nkey,
-                    hash = msgHash,
-                    un = slot,
-                )
-            )
-
-            if (inserted != -1L) {
-                if (isShopConv) {
-                    val offers = if (e.isOutgoing || e.collapsed) emptyList() else parsedOffers.ifEmpty {
-                        ShopPriceParser.parseOffers(e.body, normTitle, knownOnly = true)
-                    }
-                    for (o in offers) {
-                        dao.insertShopOffer(toEntity(convId, inserted, e.pkg, normTitle, shopUsername, e.ts, o))
-                    }
-                }
-                if (!e.isOutgoing && (!isShopConv || MessageFilter.isGroupChatApp(e.pkg))) {
-                    dao.bumpUnread(convId)
-                }
-            }
-
-            if (e.isOutgoing && !e.sender.isNullOrBlank()) {
-                val exist = dao.findSelf(e.pkg, e.sender)
-                if (exist == null) dao.insertSelf(SelfName(pkg = e.pkg, name = e.sender, count = 1))
-                else dao.bumpSelf(exist.id)
-            }
+    // Filter before creating a conversation, caching an action, or persisting any text.
+    suspend fun ingest(e: Extracted, nkey: String, un: Long, msgHash: String): Boolean {
+        if (!ShopSync.acceptTime(e.ts) || !Prefs.isAppEnabled(Graph.app, e.pkg) || nkey.startsWith("demo_")) return false
+        val title = ThreadNormalizer.normalizeTitle(e.title, e.pkg)
+        val name = Folding.fold(title)
+        val sale = SaleFilter.classify(e.pkg, title, e.body, e.isOutgoing, e.collapsed) ?: return false
+        val tk = ThreadNormalizer.threadKey(e.pkg, title)
+        val user = if (ShopPriceParser.isTelegram(e.pkg)) ShopPriceParser.extractUsername(title).orEmpty() else ""
+        val id = db.withTransaction {
+            if (dao.isBlocked(platform(e.pkg), name) || !Prefs.isAppEnabled(Graph.app, e.pkg))
+                return@withTransaction -1L
+            if (ShopPriceParser.isTelegram(e.pkg) &&
+                dao.duplicateTelegram(msgHash, e.ts, nkey.startsWith("td:"), nkey)) return@withTransaction -1L
+            val existing = dao.existingSenders(msgHash, e.ts)
+            if (existing.count { it.sender == e.sender && !it.is_outgoing } > un) return@withTransaction -1L
+            val convId = dao.findConv(e.pkg, tk) ?: dao.insertConversation(Conversation(
+                app_pkg = e.pkg, thread_key = tk, title = title, title_search = name,
+                last_ts = e.ts, is_shop = true, shop_username = user))
+            val msgId = dao.insertMessage(Message(
+                conv_id = convId, sender = e.sender, body = e.body, body_search = Folding.fold(e.body),
+                ts = e.ts, pkg = e.pkg, nkey = nkey, hash = msgHash, un = existing.size.toLong()))
+            if (msgId == -1L) return@withTransaction -1L
+            dao.touchConv(convId, title, name, e.body.take(160), e.ts)
+            dao.updateConvShop(convId, true, "")
+            dao.indexSale(SaleIndex(msgId, sale.kind))
+            val username = dao.getConversation(convId)?.shop_username.orEmpty()
+            for (o in sale.offers) dao.insertShopOffer(toEntity(convId, msgId, e.pkg, title, username, e.ts, o))
+            msgId
         }
-    }
-
-    // One compact source message per selected quote. No unread badges, tasks or inferred identity.
-    suspend fun saveHistory(shops: List<HistoryShop>, onlyEnabled: Boolean = false): Int = db.withTransaction {
-        var added = 0
-        for (shop in shops) {
-            val pkg = shop.pkg
-            val tk = "export:" + Folding.sha256(shop.key)
-            val title = ThreadNormalizer.normalizeTitle(shop.title, pkg)
-            val search = Folding.fold(title)
-            val existing = dao.findConv(pkg, tk)
-            if (onlyEnabled && (existing == null || dao.getConversation(existing)?.is_shop != true)) continue
-            val convId = existing ?: dao.insertConversation(
-                Conversation(app_pkg = pkg, thread_key = tk, title = title, title_search = search,
-                    last_ts = 0L, is_shop = true)
-            )
-            val binding = dao.getConversation(convId)?.shop_username.orEmpty()
-                .ifBlank { shop.destination.ifBlank { TelegramShopLink.fromExport(shop.key).orEmpty() } }
-            // Keep the peer id on the conversation only, even when every price is a duplicate.
-            dao.updateConvShop(convId, true, binding)
-            val username = TelegramShopLink.username(binding).orEmpty()
-            for ((messageId, ts, offer) in shop.quotes) {
-                val key = "$tk:$messageId"
-                val body = listOf(offer.productName, offer.planDuration, offer.rawLine)
-                    .filter { it.isNotBlank() }.joinToString(" · ")
-                val hash = Folding.sha256("$key|$body|${offer.priceVnd}|${offer.unitLabel}|${offer.stockStatus}" + offer.saleUrl?.let { "|$it" }.orEmpty())
-                val msgId = dao.insertMessage(Message(
-                    conv_id = convId, sender = title, body = body, body_search = Folding.fold(body),
-                    ts = ts, pkg = pkg, nkey = key, hash = hash, un = 0,
-                ))
-                if (msgId == -1L) continue
-                dao.touchConv(convId, title, search, body.take(160), ts)
-                if (dao.insertShopOffer(toEntity(convId, msgId, pkg, title, username, ts, offer)) != -1L) added++
-            }
-        }
-        added
+        return id > 0
     }
 
     private fun toEntity(
@@ -173,27 +93,12 @@ class Repo(private val db: InboxDb) {
         ts = ts,
     )
 
-    suspend fun setConversationShop(convId: Long, isShop: Boolean, username: String = "") {
+    suspend fun setConversationShop(convId: Long, isShop: Boolean) {
         db.withTransaction {
             val conv = dao.getConversation(convId) ?: return@withTransaction
-            val cleanUser = username.trim().removePrefix("@")
-            dao.updateConvShop(convId, isShop, cleanUser)
-            if (conv.thread_key.startsWith("export:")) return@withTransaction
-            if (isShop) {
-                dao.deleteTasksInConv(convId)
-                val msgs = dao.recentMessagesInConv(convId, 100)
-                val finalUser = cleanUser.ifBlank { conv.shop_username }
-                for (m in msgs) {
-                    if (m.is_outgoing || m.collapsed) continue
-                    val offers = ShopPriceParser.parseOffers(m.body, conv.title, knownOnly = true)
-                    for (o in offers) {
-                        dao.insertShopOffer(toEntity(convId, m.id, m.pkg, conv.title, finalUser, m.ts, o))
-                    }
-                }
-                if (finalUser.isNotBlank()) dao.updateOffersUsername(convId, finalUser)
-            } else {
-                dao.deleteOffersInConv(convId)
-            }
+            val source = BlockedSource(platform(conv.app_pkg), Folding.fold(conv.title))
+            if (isShop) dao.unblock(source.platform, source.name) else dao.block(source)
+            dao.enableMatching(packages.filter { platform(it) == source.platform }.toSet(), source.name, isShop)
         }
     }
 
@@ -205,27 +110,8 @@ class Repo(private val db: InboxDb) {
         }
     }
 
-    suspend fun rescanRecentMessages(limit: Int = 300): Int {
-        val msgs = dao.recentMessages(limit).reversed()
-        var added = 0
-        db.withTransaction {
-            val convCache = mutableMapOf<Long, Conversation?>()
-            for (m in msgs) {
-                val conv = convCache.getOrPut(m.conv_id) { dao.getConversation(m.conv_id) } ?: continue
-                if (m.nkey.startsWith("export:") || m.pkg in MessageFilter.musicPackages) continue
-                if (conv.is_shop) {
-                    if (m.is_outgoing || m.collapsed) continue
-                    val offers = ShopPriceParser.parseOffers(m.body, conv.title, knownOnly = true)
-                    for (o in offers) {
-                        val res = dao.insertShopOffer(toEntity(m.conv_id, m.id, m.pkg, conv.title, conv.shop_username, m.ts, o))
-                        if (res != -1L) added++
-                    }
-                    continue
-                }
-            }
-        }
-        return added
-    }
+    suspend fun lastMessageId() = dao.maxMessageId()
+    suspend fun newSalesSince(id: Long) = dao.newSalesSince(id)
 
     suspend fun recordSeenApp(pkg: String, label: String, ts: Long) {
         val exist = dao.findSeenApp(pkg)
@@ -335,8 +221,9 @@ class Repo(private val db: InboxDb) {
 
     fun observeShopCategoryCount() = dao.observeShopCategoryCount()
 
-    fun observeShopOffers() = dao.observeShopOffers()
-    fun observeTelegramConversations() = dao.observeTelegramConversations()
+    fun observeShopOffers() = dao.observeShopOffers(packages)
+    fun observeSales(query: String, limit: Int) = dao.observeSales(packages, "%" + Folding.fold(query.trim()) + "%", limit)
+    fun observeTelegramConversations() = dao.observeTelegramConversations(packages)
 
     suspend fun getConversation(id: Long) = dao.getConversation(id)
     suspend fun recentMessagesInConv(convId: Long, limit: Int = 8) = dao.recentMessagesInConv(convId, limit)

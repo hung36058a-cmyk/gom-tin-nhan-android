@@ -21,17 +21,19 @@ import com.inboxbrain.app.core.Graph
 import com.inboxbrain.app.core.Prefs
 import com.inboxbrain.app.ui.MainActivity
 import kotlinx.coroutines.CancellationException
-import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.flow.first
+import com.inboxbrain.app.domain.ShopRanking
+import com.inboxbrain.app.domain.ShopPriceParser
 
 object DigestNotifier {
-    const val CHANNEL_ID = "inboxbrain_digest"
+    const val CHANNEL_ID = "shop_deals"
     private const val NOTI_ID = 7301
 
     fun ensureChannel(ctx: Context) {
         val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val channel = NotificationChannel(
-            CHANNEL_ID, "Bản tin Inbox", NotificationManager.IMPORTANCE_DEFAULT
-        ).apply { description = "Số tin chưa đọc theo ứng dụng, mỗi 1 giờ 15 phút" }
+            CHANNEL_ID, "Bản tin Shop", NotificationManager.IMPORTANCE_DEFAULT
+        ).apply { description = "Giá mới thấp hơn ít nhất 10% so với nguồn khác" }
         nm.createNotificationChannel(channel)
     }
 
@@ -51,13 +53,25 @@ object DigestNotifier {
         }
     }
 
-    suspend fun postDigest(ctx: Context, test: Boolean = false): Boolean {
-        if (!canPost(ctx)) return false
-        ensureChannel(ctx)
-        Graph.warmUp()
-        val summary = Graph.repo.buildDigest()
-        if (!test && !Prefs.digestEnabled(ctx)) return false
+    suspend fun report(afterId: Long, count: Int) {
+        val ctx = Graph.app
+        if (!canPost(ctx) || !Prefs.digestEnabled(ctx)) return
+        val rows = Graph.repo.observeShopOffers().first()
+        val now = System.currentTimeMillis()
+        val deal = ShopRanking.bestNewDeal(rows, afterId, now)
+        val title = "Shop · $count tin bán mới"
+        val summary = if (deal == null) "Xem tin rao, khuyến mãi và tình trạng hàng." else {
+            val (offer, reference) = deal
+            "Giá tốt · ${offer.product_name} · ${offer.shop_name} · ${offer.price_display} so với " +
+                ShopPriceParser.formatVnd(reference) + " · ${ShopRanking.term(offer)}. Kiểm tra lại tồn kho."
+        }
+        if (post(ctx, title, summary, NOTI_ID)) Prefs.setLastDigestTs(ctx, now)
+    }
 
+    fun test(ctx: Context) = post(ctx, "Shop · Thông báo thử", "Đã bật thông báo giá tốt.", NOTI_ID)
+
+    private fun post(ctx: Context, title: String, body: String, id: Int): Boolean {
+        if (!canPost(ctx)) return false
         val intent = Intent(ctx, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
@@ -70,57 +84,22 @@ object DigestNotifier {
 
         val noti = NotificationCompat.Builder(ctx, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_noti_digest)
-            .setContentTitle(if (test) "Bản tin thử" else "Inbox Brain · Tin chưa đọc")
-            .setContentText(summary.headline)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(summary.notificationBody))
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setContentIntent(pi)
             .setAutoCancel(true)
             .build()
 
-        NotificationManagerCompat.from(ctx).notify(NOTI_ID, noti)
-        if (!test) Prefs.setLastDigestTs(ctx, System.currentTimeMillis())
-        return true
-    }
-}
-
-object DigestScheduler {
-    const val INTERVAL_MINUTES = 75L
-    private const val UNIQUE_WORK = "inbox_digest_75m"
-
-    fun scheduleNext(ctx: Context) {
-        val manager = WorkManager.getInstance(ctx)
-        manager.cancelUniqueWork("daily_morning_digest")
-        if (!Prefs.digestEnabled(ctx)) {
-            manager.cancelUniqueWork(UNIQUE_WORK)
-            return
-        }
-        val work = PeriodicWorkRequestBuilder<DigestWorker>(INTERVAL_MINUTES, TimeUnit.MINUTES)
-            .setInitialDelay(INTERVAL_MINUTES, TimeUnit.MINUTES)
-            .addTag(UNIQUE_WORK)
-            .build()
-        // Reopening the app must never restart the 75-minute clock.
-        manager.enqueueUniquePeriodicWork(UNIQUE_WORK, ExistingPeriodicWorkPolicy.KEEP, work)
-    }
-
-    fun isCurrent(tags: Set<String>) = UNIQUE_WORK in tags
-}
-
-class DigestWorker(
-    appContext: Context,
-    params: WorkerParameters,
-) : CoroutineWorker(appContext, params) {
-    override suspend fun doWork(): Result {
-        if (!DigestScheduler.isCurrent(tags) || !Prefs.digestEnabled(applicationContext)) {
-            return Result.success()
-        }
         return try {
-            DigestNotifier.postDigest(applicationContext)
-            Result.success()
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (e: Exception) {
-            com.inboxbrain.app.core.NotiDiag.logError("Bản tin: ${e.javaClass.simpleName}")
-            if (runAttemptCount < 2) Result.retry() else Result.failure()
-        }
+            NotificationManagerCompat.from(ctx).notify(id, noti)
+            true
+        } catch (_: SecurityException) { false }
     }
+}
+
+// A queued worker from an older APK must never send an Inbox summary.
+class DigestWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
+    override suspend fun doWork() = Result.success()
 }

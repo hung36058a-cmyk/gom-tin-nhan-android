@@ -31,17 +31,12 @@ internal fun SyncUi(shops: List<Conversation>) {
     val status by ShopSync.status.collectAsState()
     val stage by TelegramReader.stage.collectAsState()
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        TextButton(onClick = { open = true }) { Text(if (enabled) "Đồng bộ nền · 15 phút" else "Đồng bộ nền · Tắt") }
-        TextButton(onClick = { Graph.scope.launch { ShopSync.refresh() } },
-            enabled = status != "Đang cập nhật…") { Text("Cập nhật ngay") }
+        TextButton(onClick = { open = true }) { Text(if (enabled) "Đồng bộ nền · 100 phút" else "Đồng bộ nền · Tắt") }
+        Text(status.substringBefore(" · "), style = MaterialTheme.typography.labelSmall)
     }
     if (!open) return
     LaunchedEffect(Unit) { TelegramReader.restore() }
     val problem by TelegramReader.error.collectAsState()
-    val keys = shops.filter { it.is_shop && it.app_pkg == ShopLinks.ZALO &&
-        it.thread_key.startsWith("export:") && it.title.startsWith("Cộng đồng: ") }
-        .mapNotNull { TelegramDismissal.key(it.app_pkg, it.title) }.toSet()
-    var hidden by remember { mutableStateOf(Prefs.hiddenTelegramChats(ctx)) }
     AlertDialog(
         properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
         onDismissRequest = { open = false },
@@ -49,24 +44,15 @@ internal fun SyncUi(shops: List<Conversation>) {
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row {
-                    Text("15 phút/lần · Wi-Fi và 4G", Modifier.weight(1f))
+                    Text("100 phút/lần · Wi-Fi và 4G", Modifier.weight(1f))
                     Switch(enabled, { enabled = it; ShopSync.setEnabled(it) })
                 }
                 Text(status, style = MaterialTheme.typography.bodySmall)
-                Text("Android có thể trì hoãn. ${shops.count { ShopSync.page(it) != null }} trang web đã lưu. Giá cũ vẫn còn khi trang lỗi.",
+                Text("Chỉ quét thông báo còn trên máy mỗi 100 phút. Android có thể chạy trễ khi tiết kiệm pin. Tin đã ẩn nội dung hoặc đã xóa có thể bị bỏ sót.",
                     style = MaterialTheme.typography.bodySmall)
-                Text("Zalo · ${keys.count { it in hidden }}/${keys.size} nhóm ẩn sau khi lưu")
-                Text("Bật thông báo nhóm và xem trước nội dung. Chọn chế độ im lặng trên máy. Nhóm trùng tên dùng chung lựa chọn.",
-                    style = MaterialTheme.typography.bodySmall)
-                if (keys.isNotEmpty()) {
-                    val all = hidden.containsAll(keys)
-                    TextButton(onClick = {
-                        hidden = if (all) hidden - keys else hidden + keys
-                        Prefs.setHiddenTelegramChats(ctx, hidden)
-                    }) { Text(if (all) "Bỏ ẩn các nhóm đã nhập" else "Ẩn nhóm Zalo đã nhập sau khi lưu") }
-                }
+                Text("Zalo · Bật thông báo và xem trước nội dung. Có thể để im lặng.")
                 Text("Telegram · Đọc cả khi mute")
-                Text("Phiên đăng nhập Telegram trên máy có quyền truy cập tài khoản. Chỉ quét giá bot và kênh công khai đã nhập bằng JSON, kể cả trong kho lưu trữ. Không gửi tin, không đánh dấu đã đọc.",
+                Text("Phiên đăng nhập Telegram trên máy có quyền truy cập tài khoản. Quét bù tin bán hàng từ các cuộc trò chuyện gần đây, kể cả trong kho lưu trữ. Không gửi tin, không đánh dấu đã đọc.",
                     style = MaterialTheme.typography.bodySmall)
                 when (stage) {
                     "ready" -> Text("Đã kết nối Telegram")

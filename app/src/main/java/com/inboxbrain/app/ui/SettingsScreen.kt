@@ -27,17 +27,11 @@ import com.inboxbrain.app.core.NotiDiag
 import com.inboxbrain.app.core.Prefs
 import com.inboxbrain.app.data.db.SeenApp
 import com.inboxbrain.app.work.DigestNotifier
-import com.inboxbrain.app.work.DigestScheduler
+import com.inboxbrain.app.llm.ModelStore
+import com.inboxbrain.app.domain.ShopLinks
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
-private data class AppToggleItem(
-    val pkg: String,
-    val label: String,
-    val isDefault: Boolean,
-    val notiCount: Int,
-)
 
 @Composable
 fun SettingsScreen(granted: Boolean, onCheck: () -> Unit) {
@@ -45,20 +39,11 @@ fun SettingsScreen(granted: Boolean, onCheck: () -> Unit) {
     val scope = rememberCoroutineScope()
     val dbState by Graph.dbState.collectAsState()
 
-    val seenApps by if (dbState == Graph.DbState.Ready) {
-        remember { Graph.repo.observeSeenApps() }.collectAsState(initial = emptyList<SeenApp>())
-    } else {
-        remember { mutableStateOf(emptyList<SeenApp>()) }
-    }
     val diag by NotiDiag.state.collectAsState()
     var digestOn by remember { mutableStateOf(Prefs.digestEnabled(ctx)) }
-    var allowAll by remember { mutableStateOf(Prefs.allowAllApps(ctx)) }
     var canPost by remember { mutableStateOf(DigestNotifier.canPost(ctx)) }
-    var moreApps by rememberSaveable { mutableStateOf(false) }
     var advanced by rememberSaveable { mutableStateOf(false) }
-    var revision by remember { mutableIntStateOf(0) }
     var status by remember { mutableStateOf<String?>(null) }
-    var scanStatus by remember { mutableStateOf<String?>(null) }
     val owner = LocalLifecycleOwner.current
     DisposableEffect(owner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -75,38 +60,14 @@ fun SettingsScreen(granted: Boolean, onCheck: () -> Unit) {
         canPost = DigestNotifier.canPost(ctx)
     }
 
-    var appItems by remember { mutableStateOf<List<AppToggleItem>>(emptyList()) }
-    LaunchedEffect(seenApps, allowAll) {
-        appItems = withContext(Dispatchers.IO) {
-            val seenMap = seenApps.associateBy { it.pkg }
-            val pm = ctx.packageManager
-            val installedDefaults = AppFilter.DEFAULT_ALLOWED_PACKAGES.filter { pkg ->
-                seenMap.containsKey(pkg) || try {
-                    pm.getApplicationInfo(pkg, 0)
-                    true
-                } catch (_: Exception) {
-                    false
-                }
-            }
-            val allPkgs = (listOf("com.zing.zalo", "com.facebook.orca") + installedDefaults + seenApps.map { it.pkg }).distinct()
-            allPkgs.map { pkg ->
-                val seen = seenMap[pkg]
-                AppToggleItem(
-                    pkg = pkg,
-                    label = seen?.label?.takeIf { it.isNotBlank() && it != pkg } ?: AppFilter.friendlyName(pkg) ?: Graph.appName(pkg),
-                    isDefault = AppFilter.isDefaultAllowed(pkg),
-                    notiCount = seen?.noti_count ?: 0,
-                )
-            }.sortedWith(
-                compareByDescending<AppToggleItem> { Prefs.isAppEnabled(ctx, it.pkg) }
-                    .thenByDescending { it.isDefault }
-                    .thenByDescending { it.notiCount }
-                    .thenBy { it.label.lowercase() }
-            )
+    var model by remember { mutableStateOf(if (ModelStore.activeModelPath(ctx) == null)
+        "Chưa nạp Gemma. Đang dùng bộ lọc và so sánh giá trên máy." else "Gemma đã sẵn sàng") }
+    val modelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            val result = ModelStore.importFromUri(ctx, uri) { model = "Đang nạp $it MB…" }
+            model = if (result.isSuccess) "Đã nạp Gemma" else "Không nạp được mô hình."
         }
     }
-
-    val mainApps = listOf("com.zing.zalo", "com.facebook.orca", "com.facebook.mlite")
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -120,7 +81,7 @@ fun SettingsScreen(granted: Boolean, onCheck: () -> Unit) {
                 val connected = granted && diag.listenerConnected
                 Text(when {
                     !granted -> "Cần quyền đọc thông báo"
-                    connected -> "Đang gom tin nhắn"
+                    connected -> "Đã kết nối · Quét mỗi 100 phút"
                     else -> "Đang chờ kết nối"
                 }, style = MaterialTheme.typography.titleMedium,
                     color = if (connected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
@@ -132,25 +93,18 @@ fun SettingsScreen(granted: Boolean, onCheck: () -> Unit) {
                             ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                         }) { Text("Quyền đọc") }
                     }
-                    if (granted) {
-                        OutlinedButton(onClick = {
-                            val count = NotiCollectorService.rescanChats()
-                            if (count == null) NotiCollectorService.tryRequestRebind(ctx)
-                            scanStatus = if (count == null) "Đang yêu cầu kết nối lại…"
-                                else "Đã kiểm tra $count thông báo Zalo và Messenger còn trên máy."
-                        }) { Text(if (connected) "Quét lại tin nhóm" else "Kết nối lại") }
+                    if (granted && !connected) {
+                        OutlinedButton(onClick = { NotiCollectorService.tryRequestRebind(ctx) }) { Text("Kết nối lại") }
                     }
                 }
-                scanStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             }
         }
 
         item {
             SettingsCard {
-                SettingSwitch("Bản tin mỗi 1 giờ 15 phút", digestOn) { on ->
+                SettingSwitch("Bản tin Shop mỗi 100 phút", digestOn) { on ->
                     digestOn = on
                     Prefs.setDigestEnabled(ctx, on)
-                    DigestScheduler.scheduleNext(ctx)
                     status = null
                     if (on && Build.VERSION.SDK_INT >= 33 && !DigestNotifier.hasPostPermission(ctx)) {
                         Prefs.markPostPermissionAsked(ctx)
@@ -168,7 +122,7 @@ fun SettingsScreen(granted: Boolean, onCheck: () -> Unit) {
                                 .putExtra(Settings.EXTRA_CHANNEL_ID, DigestNotifier.CHANNEL_ID))
                         }) { Text("Bật thông báo") }
                     } else {
-                        Text("Đếm tin chưa đọc theo ứng dụng, kể cả khi đã đọc hết. Android có thể gửi trễ khi tiết kiệm pin.",
+                        Text("Báo số tin bán mới sau mỗi lượt quét. Giá tốt phải thấp hơn ít nhất 10% so với nguồn khác có cùng mặt hàng và điều kiện trong 7 ngày.",
                             style = MaterialTheme.typography.bodySmall)
                         val last = Prefs.lastDigestTs(ctx)
                         if (last > 0) Text("Lần gửi gần nhất · " +
@@ -176,7 +130,7 @@ fun SettingsScreen(granted: Boolean, onCheck: () -> Unit) {
                             style = MaterialTheme.typography.bodySmall)
                         TextButton(enabled = dbState == Graph.DbState.Ready, onClick = {
                             scope.launch {
-                                val sent = runCatching { DigestNotifier.postDigest(ctx, test = true) }.getOrDefault(false)
+                                val sent = runCatching { DigestNotifier.test(ctx) }.getOrDefault(false)
                                 status = if (sent) "Đã gửi bản tin thử." else "Chưa gửi được. Hãy kiểm tra quyền thông báo."
                                 canPost = DigestNotifier.canPost(ctx)
                             }
@@ -188,26 +142,18 @@ fun SettingsScreen(granted: Boolean, onCheck: () -> Unit) {
         }
 
         item { Text("Ứng dụng nhận tin", style = MaterialTheme.typography.titleMedium) }
-        items(appItems.filter { it.pkg in mainApps }.sortedBy { mainApps.indexOf(it.pkg) }, key = { it.pkg }) { app ->
-            AppSwitch(app, revision) { revision++ }
+        items(listOf(ShopLinks.ZALO, ShopLinks.TELEGRAM)) { pkg ->
+            var enabled by remember { mutableStateOf(Prefs.isAppEnabled(ctx, pkg)) }
+            SettingSwitch(ShopLinks.source(pkg), enabled) {
+                enabled = it
+                Prefs.setAppEnabled(ctx, pkg, it)
+            }
         }
         item {
-            TextButton(onClick = { moreApps = !moreApps }) {
-                Text(if (moreApps) "Thu gọn ứng dụng" else "Các ứng dụng khác")
-            }
-        }
-        if (moreApps) {
-            item {
-                SettingSwitch("Nhận tin từ ứng dụng ngoài danh sách mặc định", allowAll) {
-                    allowAll = it
-                    Prefs.setAllowAllApps(ctx, it)
-                    revision++
-                }
-                Text("Chỉ nhận thông báo có dấu hiệu tin nhắn hoặc email. Lựa chọn riêng từng app được ưu tiên.",
-                    style = MaterialTheme.typography.bodySmall)
-            }
-            items(appItems.filter { it.pkg !in mainApps }, key = { it.pkg }) { app ->
-                AppSwitch(app, revision) { revision++ }
+            SettingsCard {
+                Text("AI trên điện thoại", style = MaterialTheme.typography.titleMedium)
+                Text(model, style = MaterialTheme.typography.bodySmall)
+                TextButton(onClick = { modelPicker.launch(arrayOf("*/*")) }) { Text("Nạp Gemma 3 1B (.task)") }
             }
         }
         item {
@@ -248,19 +194,6 @@ fun SettingsScreen(granted: Boolean, onCheck: () -> Unit) {
 private fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp), content = content)
-    }
-}
-
-@Composable
-private fun AppSwitch(app: AppToggleItem, revision: Int, changed: () -> Unit) {
-    val ctx = LocalContext.current
-    val enabled = remember(app.pkg, revision) { Prefs.isAppEnabled(ctx, app.pkg) }
-    SettingSwitch(app.label, enabled) { on ->
-        Prefs.setAppEnabled(ctx, app.pkg, on)
-        if (on && app.pkg in listOf("com.zing.zalo", "com.facebook.orca", "com.facebook.mlite")) {
-            NotiCollectorService.rescanChats()
-        }
-        changed()
     }
 }
 

@@ -23,7 +23,8 @@ object Extractor {
     internal fun splitBody(telegram: Boolean, title: String, body: String): ThreadNormalizer.SplitBody {
         val prefix = body.substringBefore(':', "").take(50)
         if (telegram && (ShopPriceParser.hasProduct(prefix) ||
-                ShopPriceParser.isPlanLabel(prefix))) return ThreadNormalizer.SplitBody(title, body.trim())
+                ShopPriceParser.isPlanLabel(prefix) ||
+                com.inboxbrain.app.domain.SaleFilter.priceAtStart(body.substringAfter(':', "")))) return ThreadNormalizer.SplitBody(title, body.trim())
         return ThreadNormalizer.splitInlineSender(title, title, body)
     }
 

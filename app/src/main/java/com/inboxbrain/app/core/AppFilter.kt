@@ -1,16 +1,9 @@
 package com.inboxbrain.app.core
 
-// Danh sach app nhan tin / mail / SMS mac dinh duoc bat san de tranh gom rac
-// (thong bao he thong Samsung, pin, thoi tiet, quang cao...).
 object AppFilter {
     val DEFAULT_ALLOWED_PACKAGES: Set<String> = setOf(
         // Zalo
         "com.zing.zalo",
-        // Messenger & Messenger Lite
-        "com.facebook.orca",
-        "com.facebook.mlite",
-        // LINE
-        "jp.naver.line.android",
         // Telegram (ban chinh chu + cac ban Telegram pho bien)
         "org.telegram.messenger",
         "org.telegram.messenger.web",
@@ -25,25 +18,6 @@ object AppFilter {
         "org.forkgram.messenger",
         "org.vidogram.messenger",
         "org.telegram.BifToGram",
-        // Email
-        "com.google.android.gm",
-        "com.samsung.android.email.provider",
-        "com.microsoft.office.outlook",
-        "com.yahoo.mobile.client.android.mail",
-        // SMS (Samsung Messages, Google Messages, AOSP)
-        "com.samsung.android.messaging",
-        "com.google.android.apps.messaging",
-        "com.android.mms",
-        // Cac app chat pho bien khac
-        "com.whatsapp",
-        "com.whatsapp.w4b",
-        "com.viber.voip",
-        "org.thoughtcrime.securesms",
-        "com.Slack",
-        "com.microsoft.teams",
-        "com.discord",
-        "com.tencent.mm",
-        "com.kakao.talk",
     )
 
     // Goi he thong chac chan la rac — khong can ghi vao danh sach seen_apps luon

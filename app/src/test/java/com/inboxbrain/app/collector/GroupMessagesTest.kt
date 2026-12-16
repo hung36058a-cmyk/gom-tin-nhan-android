@@ -1,6 +1,6 @@
 package com.inboxbrain.app.collector
 
-import com.inboxbrain.app.work.DigestScheduler
+import com.inboxbrain.app.work.ShopSync
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -43,19 +43,20 @@ class GroupMessagesTest {
 
     @Test fun keepRealChatButRejectMediaAndCalls() {
         fun accepted(category: String, media: Boolean = false) =
-            MessageFilter.accept(messenger, category, null, null, media, true, false)
+            MessageFilter.accept("com.zing.zalo", category, null, null, media, true, false)
         assertTrue(accepted("status"))
         assertTrue(accepted("msg"))
         assertFalse(accepted("call"))
         assertFalse(accepted("transport"))
         assertFalse(accepted("msg", true))
-        assertTrue(MessageFilter.accept("example.chat", "msg", null, null, false, false, false))
+        assertFalse(MessageFilter.accept(messenger, "msg", null, null, false, true, true))
+        assertFalse(MessageFilter.accept("example.chat", "msg", null, null, false, false, false))
         assertFalse(MessageFilter.accept("example.chat", null, null, null, false, false, false))
     }
 
-    @Test fun onlyPeriodicDigestShouldRun() {
-        assertEquals(75L, DigestScheduler.INTERVAL_MINUTES)
-        assertFalse(DigestScheduler.isCurrent(setOf("daily_morning_digest")))
-        assertTrue(DigestScheduler.isCurrent(setOf("inbox_digest_75m")))
+    @Test fun onlyShopBackfillShouldRun() {
+        assertEquals(100L, ShopSync.INTERVAL_MINUTES)
+        assertFalse(ShopSync.isCurrent(setOf("shop-prices-15m", "inbox_digest_75m")))
+        assertTrue(ShopSync.isCurrent(setOf("sales-backfill-100m")))
     }
 }

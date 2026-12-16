@@ -52,7 +52,7 @@ object TelegramHistory {
             else -> ShopLinks.TELEGRAM
         }
         val destination = if (target.isBlank()) "" else ShopLinks.normalize(target, pkg) ?: return null
-        val offers = ShopPriceParser.parseOffers(body, name, knownOnly = true)
+        val offers = SaleFilter.classify(pkg, name, body)?.offers.orEmpty()
         if (offers.isEmpty()) return null
         return HistoryShop("paste:${name.lowercase()}:$destination", name, offers.map { HistoryQuote(time, time, it) }, pkg, destination)
     }
@@ -113,7 +113,7 @@ object TelegramHistory {
                             if ((type == "personal_chat" || type == "bot_chat") && id.isNotEmpty() &&
                                 m.from.startsWith("user") && m.from != "user$id") continue
                             if (!money.containsMatchIn(m.body) && !ShopPriceParser.reportsSoldOut(Folding.fold(m.body))) continue
-                            val offers = ShopPriceParser.parseOffers(m.body, title, knownOnly = true)
+                            val offers = SaleFilter.classify(ShopLinks.TELEGRAM, title, m.body)?.offers.orEmpty()
                             for (offer in offers) {
                                 val key = Triple(offer.productKey, offer.unitLabel, offer.planDuration)
                                 val old = newest[key]

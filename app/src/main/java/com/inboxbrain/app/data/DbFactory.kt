@@ -25,7 +25,12 @@ object DbFactory {
         return Room.databaseBuilder(ctx, InboxDb::class.java, "inboxbrain.db")
             .openHelperFactory(SupportOpenHelperFactory(pass))
             .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
-            .fallbackToDestructiveMigration() // pre-release: doi schema thi tao lai DB
+            .addMigrations(object : androidx.room.migration.Migration(6, 7) {
+                override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                    db.execSQL("CREATE TABLE IF NOT EXISTS sale_index (msg_id INTEGER NOT NULL PRIMARY KEY, kind TEXT NOT NULL)")
+                    db.execSQL("CREATE TABLE IF NOT EXISTS blocked_sources (platform TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY(platform, name))")
+                }
+            })
             .build()
     }
 

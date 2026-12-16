@@ -1,28 +1,17 @@
-# Gom tin nhắn
+# Gom tin nhắn · Shop 0.5.15
 
-**[Tải APK Android mới nhất](https://github.com/hung36058a-cmyk/gom-tin-nhan-android/releases/latest/download/Gom-tin-nhan.apk)** · [Xem các bản phát hành](https://github.com/hung36058a-cmyk/gom-tin-nhan-android/releases/latest)
+[APK công khai mới nhất](https://github.com/hung36058a-cmyk/gom-tin-nhan-android/releases/latest/download/Gom-tin-nhan.apk) · [Các phiên bản](https://github.com/hung36058a-cmyk/gom-tin-nhan-android/releases)
 
-Mở tệp APK trên điện thoại để cài hoặc cập nhật. Trong app, mở **Cài đặt** để xem phiên bản đang cài và chọn **Xem bản mới** để mở GitHub Releases.
+Mở app sau khi cập nhật để bắt đầu tính thời gian. Cấp quyền đọc thông báo và quyền gửi bản tin. Shop chỉ hiện tin bán hàng mới từ Zalo và Telegram. Lịch sử cũ vẫn ở trong cơ sở dữ liệu mã hóa trên máy và không tham gia so giá.
 
-Gom notification từ Messenger / Zalo / LINE / Telegram / Gmail / SMS trên Android,
-lưu **local mã hoá SQLCipher**, tìm kiếm xuyên app. Không cloud, không auto-send.
+## Cách dùng
 
-## So sánh giá SaaS
+- Mỗi 100 phút, app quét thông báo còn hiển thị và gửi một bản tin nếu có tin bán mới. Android có thể trì hoãn lịch. Bật xem trước nội dung, có thể để im lặng. Tin đã xóa, ẩn nội dung hoặc chỉ có ảnh có thể bị bỏ sót.
+- Trong **Đồng bộ nền**, có thể đăng nhập Telegram để đọc thêm tin gần đây qua TDLib. Ứng dụng chỉ đọc, không gửi tin và không đánh dấu đã đọc. Mỗi lượt xem tối đa 400 cuộc trò chuyện chính và 400 cuộc trò chuyện lưu trữ, tối đa 12 trang mỗi nguồn. Không đọc chat bí mật. Zalo chỉ sử dụng thông báo Android.
+- **Tin bán** gồm cả tin không có giá, ưu đãi, nhập hàng và hết hàng. Trong **Nguồn**, tắt nguồn để ngừng thu thập và ẩn tin của nguồn đó. Các cuộc trò chuyện trùng tên sau chuẩn hóa trên cùng nền tảng dùng chung lựa chọn.
+- **So giá** ưu tiên báo giá mới nhất. Giá tốt phải thấp hơn ít nhất 10% so với nguồn khác có mặt hàng, kỳ hạn, hạn mức và điều kiện nhận diện được tương đương trong 7 ngày. Tồn kho và bảo hành do người bán đăng. Giá USD quy đổi ước tính. Giá TWD giữ trong tin gốc.
+- Bộ lọc và phép so sánh chạy trên điện thoại. Có thể nạp Gemma 3 1B ở **Cài đặt** và chọn **Phân tích tin** trong một nguồn. Không gửi nội dung tin nhắn sang API AI.
 
-Trong **Shop**, chọn **Nhập JSON**, **Dán giá** hoặc **Trang web**. App nhận giá từ thông báo Telegram và Zalo có nội dung. Nhóm đã tắt thông báo có thể bị bỏ sót. Đồng bộ qua Telegram API cần đăng nhập riêng. Lịch đọc lại trang web đã lưu có thể trễ khi Android tiết kiệm pin.
+## Kiểm thử
 
-### Nhập lịch sử Telegram
-
-- Trong Telegram Desktop, chọn **Settings → Advanced → Export Telegram data** và chọn phần trò chuyện dạng **JSON**. Hoặc mở một shop → **⋮ → Export chat history → JSON**. Có thể bỏ ảnh, video và tệp đính kèm.
-- Trên Android, chép `result.json` qua USB, mở **Shop → Nhập JSON**. Chọn một hay nhiều tệp, kiểm tra các nguồn rồi lưu. Có thể ẩn từng nguồn trong **Chọn shop**. Tệp xuất có thể chứa nội dung riêng tư dạng văn bản. Giữ tệp ngoài thư mục dự án và không tải lên GitHub.
-- Trên máy tính, mở [So-gia-Telegram.html](tools/So-gia-Telegram.html) bằng trình duyệt, chọn JSON hoặc dán giá. Bản này chỉ giữ kết quả trong phiên và đọc tối đa 160 MB mỗi tệp. Để kiểm tra bằng dữ liệu giả, chạy `node tools/check-telegram.cjs` trên Node 24.
-- Android đọc lần lượt nội dung chữ và nhãn nút có trong JSON. Chỉ các dòng có giá được chọn mới lưu vào cơ sở dữ liệu mã hóa. Tiền USD ước tính theo 25.500đ. So sánh giá mới nhất theo từng gói và từng đơn vị. Kiểm tra ngày, dòng gốc và điều kiện bán trước khi mua.
-- Lịch sử là ảnh chụp tại lúc xuất. [Telegram](https://core.telegram.org/import-export) giới hạn nội dung xuất từ nhóm và kênh công khai. Bảng giá nằm trong hình, tin ẩn hoặc nút không có trong tệp cần nhập qua **Dán giá**. Để nhận tin tiếp theo, bật thông báo và xem trước nội dung cho shop trong Telegram, cấp quyền đọc thông báo cho app. Có thể nhập lại lịch sử nếu bị thiếu.
-
-## Inbox và bản tin
-
-- Trong **Inbox → Cài đặt**, cấp quyền đọc thông báo và bật Zalo, Messenger. Bật thông báo và xem trước nội dung trong từng nhóm. Có thể chọn chế độ im lặng để tránh âm thanh.
-- **Quét lại tin nhóm** kiểm tra các thông báo Zalo và Messenger vẫn còn hiển thị. App không thể lấy lịch sử đã bị xóa khỏi thanh thông báo hoặc nội dung nhóm không gửi cho Android. Nếu chỉ có số lượng, Inbox lưu thông báo đó một lần thay vì tạo tin giả.
-- Tin nhóm Zalo vẫn có mặt trong Inbox kể cả khi có giá trong Shop. Dữ liệu giá nhập từ tệp và website được tách riêng. Các ứng dụng ngoài danh sách mặc định cần có dấu hiệu tin nhắn hoặc email. Có thể tắt từng nguồn trong **Các ứng dụng khác**.
-- Bản tin hiện số chưa đọc trong Inbox theo ứng dụng mỗi 75 phút, kể cả khi bằng 0. Cấp quyền gửi thông báo rồi bấm **Gửi thử ngay**. Android có thể trì hoãn khi tiết kiệm pin. Đọc tin trong ứng dụng gốc không tự xóa trạng thái chưa đọc trong Inbox.
-- Tên nhận diện lượt nhắc được chỉnh tại **Tóm tắt Inbox**. Bản tin chạy trên máy, không gửi nội dung tới API AI.
+Dùng JDK 17, Android SDK 34 và Gradle 8.5. Chạy `gradle testDebugUnitTest assembleRelease`. GitHub Actions kiểm tra chữ ký APK trước khi phát hành.

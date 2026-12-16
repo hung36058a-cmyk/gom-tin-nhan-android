@@ -11,11 +11,11 @@ object ShopRanking {
         else -> "Chưa rõ tồn kho"
     }
 
-    fun seller(o: ShopOffer) = o.pkg + "|" + o.shop_name.lowercase().trim()
+    fun seller(o: ShopOffer) = ShopLinks.source(o.pkg) + "|" + o.shop_name.lowercase().trim()
 
     const val MONTH = "1 tháng / 30 ngày"
 
-    fun term(o: ShopOffer) = when (val t = o.plan_duration.substringBefore(" · ")) {
+    fun term(o: ShopOffer) = if (o.product_key.startsWith("item:")) "Theo tin đăng" else when (val t = o.plan_duration.substringBefore(" · ")) {
         "30 ngày", "1 tháng" -> MONTH
         "" -> "Chưa rõ kỳ hạn"
         else -> if (t.endsWith("$ credit")) "Chưa rõ kỳ hạn" else t
@@ -33,9 +33,31 @@ object ShopRanking {
         val eligible = rows.filter(::available)
         val first = eligible.firstOrNull() ?: return null
         if (eligible.map(::seller).distinct().size < 2 || eligible.map(::comparable).distinct().size != 1) return null
-        if (term(first) == "Chưa rõ kỳ hạn" || first.product_name.startsWith("API khác")) return null
+        if (term(first) == "Chưa rõ kỳ hạn" && !first.product_key.startsWith("item:") ||
+            first.product_name.startsWith("API khác")) return null
+        if (eligible.distinctBy { SaleFilter.quality(it.raw_line) }.size > 1) return null
         if ("API" in first.product_name && !hasQuota.containsMatchIn(first.product_key)) return null
         return eligible.minOf { it.price_vnd }
+    }
+
+    /** Compare only the latest equivalent listings, with no stale or sold-out reference. */
+    fun bestNewDeal(rows: List<SourcedOffer>, afterId: Long, now: Long): Pair<ShopOffer, Long>? {
+        var best: Pair<ShopOffer, Long>? = null
+        var ratio = 1.0
+        val latest = groups(rows.filter { it.offer.ts <= now }, now - 7 * 86_400_000L)
+        for (group in latest.values) {
+            for (o in group.filter { it.msg_id > afterId && available(it) && now - it.ts <= 86_400_000L }) {
+                val other = group.filter { available(it) && seller(it) != seller(o) &&
+                    comparable(it) == comparable(o) && SaleFilter.quality(it.raw_line) == SaleFilter.quality(o.raw_line) }
+                val next = other.minByOrNull { it.price_vnd } ?: continue
+                val value = o.price_vnd.toDouble() / next.price_vnd
+                if (value <= 0.90 && value < ratio && lowest(listOf(o, next)) == o.price_vnd) {
+                    best = o to next.price_vnd
+                    ratio = value
+                }
+            }
+        }
+        return best
     }
 
     private val apiWord = Regex("""(?i)\bapi\b""")
@@ -69,8 +91,16 @@ object ShopRanking {
     }
 
     fun groups(rows: List<SourcedOffer>, since: Long = 0L): Map<String, List<ShopOffer>> {
-        val source = rows.filter { !it.source_message.startsWith("demo_") && it.offer.ts >= since }
+        val current = rows.filter { !it.source_message.startsWith("demo_") && it.offer.ts >= since }
             .map { classify(it.copy(offer = refreshApi(it.offer))) }
+        // An unqualified sold-out post supersedes every older term from that seller.
+        val soldAt = current.asSequence().map { it.offer }
+            .filter { it.stock_status == "Hết hàng" && it.plan_duration.isBlank() }
+            .groupBy { seller(it) to it.product_key }.mapValues { (_, list) -> list.maxOf { it.ts } }
+        val source = current.filter { row ->
+            val o = row.offer
+            o.ts >= (soldAt[seller(o) to o.product_key] ?: 0L)
+        }
         val importedByTitle = source.filter { it.source_key.startsWith("export:") }
             .groupBy { it.offer.pkg to it.offer.shop_name.trim() }
             .mapValues { (_, items) -> items.map { it.offer.conv_id }.distinct() }
