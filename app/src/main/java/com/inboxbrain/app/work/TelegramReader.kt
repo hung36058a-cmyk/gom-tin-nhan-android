@@ -155,12 +155,12 @@ object TelegramReader {
 
     private suspend fun candidate(chat: TdApi.Chat): Boolean {
         val privateChat = chat.type as? TdApi.ChatTypePrivate ?: return false
-        if (chat.lastMessage == null) return false
+        val latest = chat.lastMessage ?: return false
         val user = call(TdApi.GetUser().apply { userId = privateChat.userId }) as? TdApi.User ?: return false
         if (user.type !is TdApi.UserTypeBot) return false
         val last = vault.getLong("menu-${chat.id}", 0L)
         if (System.currentTimeMillis() - last < 6_000_000L) return false
-        return MenuRules.isShop(chat.title, listOf(body(chat.lastMessage))) ||
+        return MenuRules.isShop(chat.title, listOf(body(latest))) ||
             MenuRules.isShop(chat.title, recent(chat.id, 16).map(::body))
     }
 
