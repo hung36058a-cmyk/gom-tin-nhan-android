@@ -28,6 +28,7 @@ internal fun SyncUi(shops: List<Conversation>) {
     val ctx = LocalContext.current
     var open by remember { mutableStateOf(false) }
     var enabled by remember { mutableStateOf(ShopSync.enabled()) }
+    var menus by remember { mutableStateOf(TelegramReader.menusEnabled()) }
     val status by ShopSync.status.collectAsState()
     val stage by TelegramReader.stage.collectAsState()
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -48,12 +49,16 @@ internal fun SyncUi(shops: List<Conversation>) {
                     Switch(enabled, { enabled = it; ShopSync.setEnabled(it) })
                 }
                 Text(status, style = MaterialTheme.typography.bodySmall)
-                Text("Chỉ quét thông báo còn trên máy mỗi 100 phút. Android có thể chạy trễ khi tiết kiệm pin. Tin đã ẩn nội dung hoặc đã xóa có thể bị bỏ sót.",
+                Text("Zalo ghi nhận tin bán khi nhận thông báo và cập nhật bảng giá mỗi 100 phút. Tin bị ẩn nội dung có thể bị sót. Android có thể chạy trễ.",
                     style = MaterialTheme.typography.bodySmall)
                 Text("Zalo · Bật thông báo và xem trước nội dung. Có thể để im lặng.")
                 Text("Telegram · Đọc cả khi mute")
-                Text("Phiên đăng nhập Telegram trên máy có quyền truy cập tài khoản. Quét bù tin bán hàng từ các cuộc trò chuyện gần đây, kể cả trong kho lưu trữ. Không gửi tin, không đánh dấu đã đọc.",
+                Text("Phiên Telegram đọc tin bán trên máy, kể cả kho lưu trữ. Khi bật dò menu, lệnh /menu sẽ hiện trong chat với bot bán hàng. Chỉ mở mục xem hàng và giá, không mở ứng dụng Telegram.",
                     style = MaterialTheme.typography.bodySmall)
+                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    Text("Tự gửi /menu cho bot shop", Modifier.weight(1f))
+                    Switch(menus, { menus = it; TelegramReader.setMenus(it) })
+                }
                 when (stage) {
                     "ready" -> Text("Đã kết nối Telegram")
                     "wait" -> Text("Đang kết nối…")

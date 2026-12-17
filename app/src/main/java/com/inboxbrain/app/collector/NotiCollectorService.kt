@@ -12,12 +12,15 @@ import com.inboxbrain.app.core.NotiDiag
 import com.inboxbrain.app.core.Prefs
 import com.inboxbrain.app.domain.ShopPriceParser
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import com.inboxbrain.app.domain.ShopLinks
+import com.inboxbrain.app.work.ShopSync
 import java.lang.ref.WeakReference
 
 class NotiCollectorService : NotificationListenerService() {
 
     companion object {
-        // No notification text is extracted between scheduled scans.
+        // Reconcile still-visible notifications, including after a listener reconnect.
         suspend fun scanActive(): Int? {
             val svc = instanceRef?.get() ?: return null
             val current = runCatching { svc.activeNotifications }.getOrNull() ?: return null
@@ -37,6 +40,19 @@ class NotiCollectorService : NotificationListenerService() {
 
         // Retained for the old screen's binary/source compatibility. Never clear unrelated notifications.
         fun clearUnreadStatusBarNotifications(ctx: Context): Int = 0
+    }
+
+    override fun onNotificationPosted(sbn: StatusBarNotification) {
+        if (sbn.packageName != ShopLinks.ZALO || !ShopSync.enabled() ||
+            !Prefs.isAppEnabled(this, sbn.packageName)) return
+        val active = if (sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0)
+            runCatching { activeNotifications.filter { it.packageName == ShopLinks.ZALO } }.getOrDefault(emptyList())
+            else emptyList()
+        Graph.ingestScope.launch {
+            Graph.warmUp()
+            ShopSync.initSnapshot()
+            handle(sbn, active)
+        }
     }
 
     override fun onListenerConnected() {

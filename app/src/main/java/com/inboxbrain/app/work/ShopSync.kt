@@ -18,6 +18,16 @@ object ShopSync {
     private val lock = Mutex()
     private val storage get() = Graph.app.getSharedPreferences(NAME, Context.MODE_PRIVATE)
     val status by lazy { MutableStateFlow(storage.getString("last", null) ?: "Chưa quét") }
+    val published by lazy { MutableStateFlow(storage.getLong("published", 0L)) }
+    private val initLock = Mutex()
+    suspend fun initSnapshot() = initLock.withLock {
+        if (!storage.contains("published")) {
+            val id = Graph.repo.lastMessageId()
+            storage.edit().putLong("published", id).commit()
+            published.value = id
+        }
+    }
+    fun lastScan() = storage.getLong("last_scan_ms", 0L)
     fun enabled() = storage.getBoolean("on", true)
 
     fun setEnabled(active: Boolean) {
@@ -30,6 +40,7 @@ object ShopSync {
 
     fun schedule() {
         if (!storage.contains("started")) storage.edit().putLong("started", System.currentTimeMillis()).commit()
+        DailyAlarm.schedule(Graph.app)
         val wm = WorkManager.getInstance(Graph.app)
         listOf("shop-prices-15m", "inbox_digest_75m", "daily_morning_digest").forEach { wm.cancelUniqueWork(it) }
         if (!enabled()) {
@@ -48,7 +59,9 @@ object ShopSync {
             status.value = "Đang cập nhật…"
             try {
                 Graph.warmUp()
-                val previous = Graph.repo.lastMessageId()
+                initSnapshot()
+                val previous = published.value
+                val prices = async { PriceBook.refresh() }
                 val count = NotiCollectorService.scanActive()
                 val visible = count?.let { "$it thông báo đang hiển thị" } ?: "Chưa kết nối quyền đọc"
                 val tg = if (Prefs.isAppEnabled(Graph.app, ShopLinks.TELEGRAM)) {
@@ -56,11 +69,15 @@ object ShopSync {
                     catch (e: CancellationException) { throw e }
                     catch (_: Exception) { "Lỗi kết nối Telegram" }
                 } else "Đã tắt Telegram"
+                prices.await()
+                if (!enabled()) return@withLock
+                val end = Graph.repo.lastMessageId()
                 val now = android.text.format.DateFormat.format("dd/MM HH:mm", System.currentTimeMillis())
                 val added = Graph.repo.newSalesSince(previous)
-                if (added > 0 && enabled() && Prefs.digestEnabled(Graph.app)) DigestNotifier.report(previous, added)
+                val stamp = System.currentTimeMillis()
                 val label = "$now · $added tin bán mới · $visible · $tg"
-                storage.edit().putString("last", label).apply()
+                storage.edit().putString("last", label).putLong("last_scan_ms", stamp).putLong("published", end).commit()
+                published.value = end
                 status.value = label
             } finally {
                 if (status.value == "Đang cập nhật…") status.value = "Chưa cập nhật được"

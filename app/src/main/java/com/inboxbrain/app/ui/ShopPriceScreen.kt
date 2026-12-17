@@ -31,6 +31,8 @@ import com.inboxbrain.app.data.db.ShopOffer
 import com.inboxbrain.app.data.db.SourcedOffer
 import com.inboxbrain.app.domain.ShopPriceParser
 import com.inboxbrain.app.domain.ShopRanking
+import com.inboxbrain.app.domain.OfficialPrices
+import com.inboxbrain.app.work.PriceBook
 import com.inboxbrain.app.domain.ShopLinks
 import kotlinx.coroutines.launch
 
@@ -57,7 +59,7 @@ private fun ShopPriceReady(onOpenConv: (Long) -> Unit) {
     val offers by remember { Graph.repo.observeShopOffers() }.collectAsState(initial = emptyList<SourcedOffer>())
     val teleConvs by remember { Graph.repo.observeTelegramConversations() }.collectAsState(initial = emptyList<Conversation>())
 
-    var feed by remember { mutableStateOf(true) }
+    var feed by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var selectedCategoryKey by remember { mutableStateOf<String?>(null) }
     var actionNote by remember { mutableStateOf<String?>(null) }
@@ -427,7 +429,13 @@ private fun ShopCategoryDetail(
     LaunchedEffect(terms) {
         if (selectedTerm != null && terms.none { it == selectedTerm }) selectedTerm = null
     }
+    val rates by PriceBook.rates.collectAsState()
+    var byRoi by remember(category.productKey) { mutableStateOf(false) }
+    val now = System.currentTimeMillis()
     val visible = category.offers.filter { selectedTerm == null || term(it) == selectedTerm }
+        .sortedWith(compareBy<ShopOffer> { !ShopRanking.available(it) }
+            .thenByDescending { if (byRoi) OfficialPrices.match(it, now, rates)?.roi ?: Int.MIN_VALUE else 0 }
+            .thenBy { it.price_vnd })
     val lowest = ShopRanking.lowest(visible)
     val sellers = visible.filter(ShopRanking::available).map { ShopRanking.seller(it) }.distinct().size
     Column(Modifier.fillMaxSize()) {
@@ -471,9 +479,12 @@ private fun ShopCategoryDetail(
                 }
             }
         }
-        if (visible.any { it.price_display.startsWith("$") }) {
-            Text("Quy đổi ước tính 1 USD/USDT ≈ 25.500đ", style = MaterialTheme.typography.bodySmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(!byRoi, { byRoi = false }, { Text("Giá thấp nhất") })
+            FilterChip(byRoi, { byRoi = true }, { Text("ROI cao nhất") })
         }
+        Text("ROI ước tính = (giá hãng − giá shop) / giá shop, trước phí. 1 USD ≈ 25.500đ.",
+            style = MaterialTheme.typography.bodySmall, color = BrandColors.Muted)
         Spacer(Modifier.height(6.dp))
 
         Text(if (lowest == null) "Chưa đủ báo giá tương đương từ 2 shop. Thông tin do shop đăng."
@@ -611,6 +622,20 @@ private fun SellerRankCard(
             Spacer(Modifier.height(6.dp))
             Text(ShopRanking.stockLabel(offer), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
             Text(com.inboxbrain.app.domain.SaleFilter.quality(offer.raw_line), style = MaterialTheme.typography.bodySmall)
+            val rates by PriceBook.rates.collectAsState()
+            val ref = OfficialPrices.match(offer, System.currentTimeMillis(), rates)
+            if (ref != null) {
+                val uri = androidx.compose.ui.platform.LocalUriHandler.current
+                Text("Hãng ≈ " + ShopPriceParser.formatVnd(ref.original) +
+                    " · ROI " + ref.roi + "%", fontWeight = FontWeight.Bold,
+                    color = if (ref.delta > 0) BrandColors.Emerald else BrandColors.Muted)
+                Text("Giá hãng · " + TimeFormat.fullTime(ref.at) + " ↗",
+                    Modifier.clickable { runCatching { uri.openUri(ref.url) } },
+                    style = MaterialTheme.typography.bodySmall, color = BrandColors.Primary)
+            } else if (ShopRanking.available(offer)) {
+                Text("Chưa có giá hãng tương đương để tính ROI", style = MaterialTheme.typography.bodySmall,
+                    color = BrandColors.Muted)
+            }
             if (offer.raw_line.isNotBlank()) {
                 Text("Trích tin · ${offer.raw_line}", style = MaterialTheme.typography.bodySmall, color = BrandColors.Muted)
             }

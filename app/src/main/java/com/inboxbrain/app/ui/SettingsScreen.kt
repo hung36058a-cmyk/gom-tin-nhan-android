@@ -85,7 +85,7 @@ fun SettingsScreen(granted: Boolean, onCheck: () -> Unit) {
                     else -> "Đang chờ kết nối"
                 }, style = MaterialTheme.typography.titleMedium,
                     color = if (connected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
-                Text("Để gom đủ tin nhóm, bật thông báo và xem trước nội dung trong từng ứng dụng. Có thể để im lặng.",
+                Text("Zalo cần xem trước thông báo. Telegram đã đăng nhập có thể tắt thông báo.",
                     style = MaterialTheme.typography.bodySmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (!connected) {
@@ -102,9 +102,10 @@ fun SettingsScreen(granted: Boolean, onCheck: () -> Unit) {
 
         item {
             SettingsCard {
-                SettingSwitch("Bản tin Shop mỗi 100 phút", digestOn) { on ->
+                SettingSwitch("Bản tin Shop lúc 17:00 · Đài Loan", digestOn) { on ->
                     digestOn = on
                     Prefs.setDigestEnabled(ctx, on)
+                    com.inboxbrain.app.work.DailyAlarm.schedule(ctx)
                     status = null
                     if (on && Build.VERSION.SDK_INT >= 33 && !DigestNotifier.hasPostPermission(ctx)) {
                         Prefs.markPostPermissionAsked(ctx)
@@ -122,7 +123,7 @@ fun SettingsScreen(granted: Boolean, onCheck: () -> Unit) {
                                 .putExtra(Settings.EXTRA_CHANNEL_ID, DigestNotifier.CHANNEL_ID))
                         }) { Text("Bật thông báo") }
                     } else {
-                        Text("Báo số tin bán mới sau mỗi lượt quét. Giá tốt phải thấp hơn ít nhất 10% so với nguồn khác có cùng mặt hàng và điều kiện trong 7 ngày.",
+                        Text("Mỗi ngày một lần, so giá thấp nhất của từng gói tháng với giá hãng theo lượt quét gần nhất. Có thể trễ nếu Android hạn chế báo thức.",
                             style = MaterialTheme.typography.bodySmall)
                         val last = Prefs.lastDigestTs(ctx)
                         if (last > 0) Text("Lần gửi gần nhất · " +

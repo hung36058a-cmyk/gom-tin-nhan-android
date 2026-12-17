@@ -41,10 +41,10 @@ interface InboxDao {
     suspend fun enableMatching(packages: Set<String>, name: String, enabled: Boolean)
 
     @Query("""SELECT m.*, c.title, s.kind FROM messages m JOIN sale_index s ON s.msg_id=m.id
-        JOIN conversations c ON c.id=m.conv_id WHERE c.is_shop=1 AND m.pkg IN (:packages)
+        JOIN conversations c ON c.id=m.conv_id WHERE c.is_shop=1 AND m.pkg IN (:packages) AND m.id <= :published
         AND (m.body_search LIKE :pattern OR c.title_search LIKE :pattern)
         ORDER BY m.ts DESC, m.id DESC LIMIT :limit""")
-    fun observeSales(packages: Set<String>, pattern: String, limit: Int): Flow<List<SaleRow>>
+    fun observeSales(packages: Set<String>, published: Long, pattern: String, limit: Int): Flow<List<SaleRow>>
 
     @Query("""SELECT COUNT(*) FROM sale_index s JOIN messages m ON m.id=s.msg_id
         JOIN conversations c ON c.id=m.conv_id WHERE s.msg_id>:id AND c.is_shop=1""")
@@ -185,14 +185,14 @@ interface InboxDao {
         SELECT o.*, c.thread_key AS source_key, m.nkey AS source_message FROM shop_offers o
         JOIN conversations c ON c.id = o.conv_id JOIN messages m ON m.id = o.msg_id
         JOIN sale_index s ON s.msg_id=m.id
-        WHERE c.is_shop = 1 AND o.pkg IN (:packages) AND m.nkey NOT GLOB 'demo_*' AND NOT EXISTS (
+        WHERE c.is_shop = 1 AND o.pkg IN (:packages) AND m.id <= :published AND m.nkey NOT GLOB 'demo_*' AND NOT EXISTS (
             SELECT 1 FROM shop_offers newer JOIN messages nm ON nm.id = newer.msg_id JOIN sale_index ns ON ns.msg_id=nm.id
-            WHERE nm.nkey NOT GLOB 'demo_*' AND newer.conv_id = o.conv_id AND newer.product_key = o.product_key
+            WHERE nm.id <= :published AND nm.nkey NOT GLOB 'demo_*' AND newer.conv_id = o.conv_id AND newer.product_key = o.product_key
             AND newer.plan_duration = o.plan_duration AND newer.unit_label = o.unit_label
             AND (newer.ts > o.ts OR (newer.ts = o.ts AND newer.id > o.id))
         )
     """)
-    fun observeShopOffers(packages: Set<String>): Flow<List<SourcedOffer>>
+    fun observeShopOffers(packages: Set<String>, published: Long): Flow<List<SourcedOffer>>
 
     @Query("UPDATE shop_offers SET shop_username = :username WHERE conv_id = :convId AND shop_username NOT LIKE 'https://%'")
     suspend fun updateOffersUsername(convId: Long, username: String)

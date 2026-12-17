@@ -2,6 +2,7 @@ package com.inboxbrain.app.data
 
 import android.content.Context
 import androidx.room.withTransaction
+import kotlinx.coroutines.flow.flatMapLatest
 import com.inboxbrain.app.collector.Extracted
 import com.inboxbrain.app.collector.MessageFilter
 import com.inboxbrain.app.collector.ThreadNormalizer
@@ -221,8 +222,12 @@ class Repo(private val db: InboxDb) {
 
     fun observeShopCategoryCount() = dao.observeShopCategoryCount()
 
-    fun observeShopOffers() = dao.observeShopOffers(packages)
-    fun observeSales(query: String, limit: Int) = dao.observeSales(packages, "%" + Folding.fold(query.trim()) + "%", limit)
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    fun observeShopOffers() = ShopSync.published.flatMapLatest { dao.observeShopOffers(packages, it) }
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    fun observeSales(query: String, limit: Int) = ShopSync.published.flatMapLatest {
+        dao.observeSales(packages, it, "%" + Folding.fold(query.trim()) + "%", limit)
+    }
     fun observeTelegramConversations() = dao.observeTelegramConversations(packages)
 
     suspend fun getConversation(id: Long) = dao.getConversation(id)
