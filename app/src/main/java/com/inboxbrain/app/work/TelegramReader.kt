@@ -69,7 +69,7 @@ object TelegramReader {
                                 systemLanguageCode = "vi"
                                 deviceModel = "Android"
                                 systemVersion = android.os.Build.VERSION.RELEASE
-                                applicationVersion = "0.5.16"
+                                applicationVersion = "0.5.17"
                             })
                         }
                         is TdApi.AuthorizationStateWaitPhoneNumber -> stage.value = "phone"
@@ -130,8 +130,11 @@ object TelegramReader {
             is TdApi.MessageDocument -> c.caption.text
             else -> return ""
         }
-        val buttons = (m.replyMarkup as? TdApi.ReplyMarkupInlineKeyboard)?.rows
-            ?.flatMap { row -> row.map { it.text } }.orEmpty()
+        val buttons = when (val keyboard = m.replyMarkup) {
+            is TdApi.ReplyMarkupInlineKeyboard -> keyboard.rows.flatMap { row -> row.map { it.text } }
+            is TdApi.ReplyMarkupShowKeyboard -> keyboard.rows.flatMap { row -> row.map { it.text } }
+            else -> emptyList()
+        }
         return (listOf(content) + buttons).joinToString("\n").trim()
     }
 
@@ -159,7 +162,8 @@ object TelegramReader {
         val user = call(TdApi.GetUser().apply { userId = privateChat.userId }) as? TdApi.User ?: return false
         if (user.type !is TdApi.UserTypeBot) return false
         val last = vault.getLong("menu-${chat.id}", 0L)
-        if (System.currentTimeMillis() - last < 6_000_000L) return false
+        // One upgrade pass may follow a menu already requested by 0.5.16.
+        if (System.currentTimeMillis() - last < 6_000_000L && vault.contains("rotation-${chat.id}")) return false
         return MenuRules.isShop(chat.title, listOf(body(latest))) ||
             MenuRules.isShop(chat.title, recent(chat.id, 16).map(::body))
     }
@@ -168,63 +172,145 @@ object TelegramReader {
         Prefs.isAppEnabled(Graph.app, ShopLinks.TELEGRAM) && stage.value == "ready" &&
         System.currentTimeMillis() >= vault.getLong("menu_pause", 0L)
 
-    private suspend fun browse(id: Long, title: String): Int {
-        if (!permitted() || Graph.repo.blockedTelegram(title)) return 0
-        val recent = recent(id, 5)
-        val old = recent.associate { it.id to body(it) }.toMutableMap()
-        val started = System.currentTimeMillis()
-        if (!vault.edit().putLong("menu-$id", started).commit()) return 0
+    private fun keys(m: TdApi.Message): List<MenuKey> = when (val k = m.replyMarkup) {
+        is TdApi.ReplyMarkupInlineKeyboard -> k.rows.flatMap { row -> row.mapNotNull { b ->
+            val data = (b.type as? TdApi.InlineKeyboardButtonTypeCallback)?.data ?: return@mapNotNull null
+            MenuKey(m.id, b.text, data.toString(Charsets.UTF_8))
+        } }
+        is TdApi.ReplyMarkupShowKeyboard -> k.rows.flatMap { row -> row.mapNotNull { b ->
+            if (b.type is TdApi.KeyboardButtonTypeText) MenuKey(m.id, b.text) else null
+        } }
+        else -> emptyList()
+    }
+
+    private fun signature(m: TdApi.Message) = body(m) to keys(m)
+
+    private suspend fun message(id: Long, mid: Long) =
+        (call(TdApi.GetMessage().apply { chatId = id; messageId = mid }) as? TdApi.Message)
+            ?.takeIf { it.chatId == id && !it.isOutgoing }
+
+    private class MenuStats {
+        var attempted = 0
+        var replied = 0
+        var opened = 0
         var saved = 0
-        suspend fun request(f: TdApi.Function<*>): Boolean {
-            if (!permitted() || Graph.repo.blockedTelegram(title)) return false
-            val response = call(f) ?: return false
-            if (response is TdApi.Error && response.code == 429) {
-                vault.edit().putLong("menu_pause", System.currentTimeMillis() + 86_400_000L).apply()
-            }
-            return response !is TdApi.Error
-        }
-        if (!request(TdApi.SendMessage().apply {
-            chatId = id
-            options = TdApi.MessageSendOptions().apply { disableNotification = true }
-            inputMessageContent = TdApi.InputMessageText().apply {
-                text = TdApi.FormattedText().apply { text = "/menu" }
-            }
-        })) return 0
-        val visited = mutableSetOf<String>()
-        for (step in 0..10) {
-            var page: TdApi.Message? = null
-            for (attempt in 1..3) {
-                delay(1250L)
-                if (!permitted()) return saved
-                val incoming = recent(id, 6).filter {
-                    maxOf(it.date, it.editDate) * 1000L >= started - 1000 && old[it.id] != body(it)
+        var offers = 0
+        var withPrice = 0
+        var incomplete = 0
+    }
+
+    private suspend fun browse(id: Long, title: String, stats: MenuStats) {
+        if (!permitted() || Graph.repo.blockedTelegram(title)) return
+        val history = recent(id, 12)
+        val old = history.associate { it.id to signature(it) }.toMutableMap()
+        val started = System.currentTimeMillis()
+        val previous = vault.getLong("menu-$id", 0L)
+        val reuse = started - previous < 6_000_000L
+        val offset = vault.getInt("rotation-$id", 0)
+        if (reuse && vault.contains("rotation-$id")) return
+        if (!vault.edit().putLong("menu-$id", if (reuse) previous else started)
+                .putInt("rotation-$id", offset + 1).commit()) return
+        stats.attempted++
+        val seen = mutableSetOf<String>()
+        val distinctPrices = mutableSetOf<Triple<String, String, Long>>()
+        suspend fun save(text: String, mid: Long, context: String, stamp: Long) {
+            val clean = MenuQuotes.extract(text, context) ?: return
+            val sale = SaleFilter.classify(ShopLinks.TELEGRAM, title, clean) ?: return
+            if (sale.offers.isEmpty() || !seen.add(clean)) return
+            val item = Extracted(ShopLinks.TELEGRAM, title, title, clean, stamp, false, false)
+            val hash = Folding.sha256("${item.pkg}|${Folding.fold(title)}|$clean")
+            if (Graph.repo.ingest(item, "td:$id:$mid", 0L, hash)) stats.saved++
+            for (offer in sale.offers) {
+                if (offer.priceVnd <= 0 || offer.stockStatus == "Hết hàng") continue
+                if (distinctPrices.add(Triple(offer.productKey, offer.planDuration, offer.priceVnd))) {
+                    if (distinctPrices.size == 1) stats.withPrice++
+                    stats.offers++
                 }
-                if (incoming.isEmpty()) continue
-                for (m in incoming) {
-                    old[m.id] = body(m)
-                    if (record(m, title)) saved++
-                }
-                page = incoming.firstOrNull { it.replyMarkup is TdApi.ReplyMarkupInlineKeyboard }
-                if (page != null) break
             }
-            val current = page ?: break
-            if (step == 10) break
-            val keyboard = current.replyMarkup as? TdApi.ReplyMarkupInlineKeyboard ?: break
-            val choices = keyboard.rows.flatMap { row -> row.mapNotNull { button ->
-                val data = (button.type as? TdApi.InlineKeyboardButtonTypeCallback)?.data ?: return@mapNotNull null
-                val code = data.toString(Charsets.UTF_8)
-                if (!MenuRules.allows(button.text, code) || code in visited) return@mapNotNull null
-                code to data
-            } }
-            val choice = choices.minByOrNull { if (it.first in listOf("back", "home", "menu")) 1 else 0 } ?: break
-            visited.add(choice.first)
-            if (!request(TdApi.GetCallbackQueryAnswer().apply {
-                chatId = id
-                messageId = current.id
-                payload = TdApi.CallbackQueryPayloadData().apply { data = choice.second }
-            })) break
         }
-        return saved
+
+        suspend fun select(key: MenuKey?, context: String): MenuWalk.Page? {
+            if (!permitted() || Graph.repo.blockedTelegram(title)) return null
+            if (key != null) {
+                val current = message(id, key.message) ?: return null
+                if (!key.safe || key !in keys(current)) return null
+                old[current.id] = signature(current)
+                if (key.payload == null) {
+                    val chat = call(TdApi.GetChat().apply { chatId = id }) as? TdApi.Chat ?: return null
+                    if (chat.replyMarkupMessageId != key.message) return null
+                }
+            }
+            if (!permitted()) return null
+            val sentAt = System.currentTimeMillis()
+            val code = key?.payload
+            val answer = if (key == null || code == null) {
+                val caption = key?.label ?: "/menu"
+                call(TdApi.SendMessage().apply {
+                    chatId = id
+                    options = TdApi.MessageSendOptions().apply { disableNotification = true }
+                    inputMessageContent = TdApi.InputMessageText().apply {
+                        text = TdApi.FormattedText().apply { text = caption }
+                    }
+                })
+            } else {
+                withTimeoutOrNull(3500L) {
+                    call(TdApi.GetCallbackQueryAnswer().apply {
+                        chatId = id
+                        messageId = key.message
+                        payload = TdApi.CallbackQueryPayloadData().apply { data = code.toByteArray() }
+                    })
+                }
+            }
+            if (answer is TdApi.Error) {
+                if (answer.code == 429) vault.edit().putLong("menu_pause", System.currentTimeMillis() + 86_400_000L).apply()
+                return null
+            }
+            val popup = (answer as? TdApi.CallbackQueryAnswer)?.text.orEmpty()
+            if (popup.isNotBlank() && key != null) save(popup, key.message, context, System.currentTimeMillis())
+            for (attempt in 0..3) {
+                delay(if (attempt == 0) 800L else 1150L)
+                if (!permitted()) return null
+                val list = recent(id, 10).toMutableList()
+                if (key != null && key.payload != null && list.none { it.id == key.message })
+                    message(id, key.message)?.let { list.add(it) }
+                val changed = list.filter { m ->
+                    val previous = old[m.id]
+                    val ts = maxOf(m.date, m.editDate) * 1000L
+                    (ts >= sentAt - 2000 || (previous != null && key?.message == m.id)) &&
+                        (previous == null || previous != signature(m))
+                }
+                if (changed.isEmpty()) continue
+                val buttons = mutableListOf<MenuKey>()
+                for (m in changed) {
+                    old[m.id] = signature(m)
+                    val text = body(m)
+                    val ts = maxOf(m.date, m.editDate) * 1000L
+                    save(text, m.id, context, if (ts in started - 2000..System.currentTimeMillis()) ts else System.currentTimeMillis())
+                    buttons.addAll(keys(m))
+                }
+                // A bot can send "loading" before a second message containing the catalogue.
+                if (buttons.isEmpty() && attempt < 3 &&
+                    changed.none { MenuQuotes.extract(body(it), context) != null }) continue
+                return MenuWalk.Page(buttons, changed.joinToString("\n") { body(it) })
+            }
+            return if (popup.isNotBlank() && MenuQuotes.extract(popup, context) != null)
+                MenuWalk.Page(emptyList(), popup) else null
+        }
+
+        val root = (if (reuse) {
+            history.lastOrNull { m ->
+                maxOf(m.date, m.editDate) * 1000L >= previous - 2000L &&
+                    keys(m).any { it.safe && !it.back }
+            }?.let { MenuWalk.Page(keys(it), body(it)) }
+        } else select(null, "")) ?: run { stats.incomplete++; return }
+        stats.replied++
+        val walk = MenuWalk(offset)
+        try {
+            walk.run(root, ::select)
+        } finally {
+            stats.opened += walk.opened
+            if (walk.limited || walk.missing > 0 || distinctPrices.isEmpty()) stats.incomplete++
+        }
     }
 
     suspend fun refresh(): String {
@@ -282,17 +368,20 @@ object TelegramReader {
             }
         }
         if (!partial && ids.isNotEmpty()) vault.edit().putLong("last_scan", now).apply()
-        var menus = 0
-        val completed = withTimeoutOrNull(210_000L) {
+        val stats = MenuStats()
+        val completed = withTimeoutOrNull(300_000L) {
             for ((id, title) in shops.sortedBy { vault.getLong("menu-${it.first}", 0L) }) {
                 if (!permitted()) break
-                added += browse(id, title)
-                menus++
+                try {
+                    if (withTimeoutOrNull(45_000L) { browse(id, title, stats); true } == null) partial = true
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) { partial = true }
             }
             true
         }
-        if (completed == null || menus < shops.size) partial = true
-        return "Telegram · $menus/${shops.size} menu · $checked cuộc trò chuyện · $added tin bán mới" +
+        if (completed == null || stats.attempted < shops.size || stats.incomplete > 0) partial = true
+        return "Telegram · ${stats.replied}/${shops.size} menu nhận được · ${stats.opened} mục đã mở · " +
+            "${stats.offers} giá từ ${stats.withPrice} bot · $checked cuộc trò chuyện · ${added + stats.saved} tin bán mới" +
             if (partial || ids.size >= 400) " · Có thể chưa đủ" else ""
     }
 }

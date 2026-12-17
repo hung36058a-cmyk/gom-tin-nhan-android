@@ -53,10 +53,10 @@ internal fun SyncUi(shops: List<Conversation>) {
                     style = MaterialTheme.typography.bodySmall)
                 Text("Zalo · Bật thông báo và xem trước nội dung. Có thể để im lặng.")
                 Text("Telegram · Đọc cả khi mute")
-                Text("Phiên Telegram đọc tin bán trên máy, kể cả kho lưu trữ. Khi bật dò menu, lệnh /menu sẽ hiện trong chat với bot bán hàng. Chỉ mở mục xem hàng và giá, không mở ứng dụng Telegram.",
+                Text("Phiên Telegram đọc tin bán trên máy, kể cả kho lưu trữ. App gửi /menu, mở danh mục, xem giá rồi quay lại chọn mục khác. Với bàn phím trả lời, tên mục đã chọn cũng hiện trong chat với bot. Bỏ qua nút mua, thanh toán và liên kết ngoài.",
                     style = MaterialTheme.typography.bodySmall)
                 Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    Text("Tự gửi /menu cho bot shop", Modifier.weight(1f))
+                    Text("Dò danh mục và giá của bot shop", Modifier.weight(1f))
                     Switch(menus, { menus = it; TelegramReader.setMenus(it) })
                 }
                 when (stage) {
